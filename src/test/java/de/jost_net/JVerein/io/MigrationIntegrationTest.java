@@ -792,14 +792,18 @@ class MigrationIntegrationTest extends AbstractH2Test
   }
 
   @Test
-  void nichtNumerischerZahlungsterminBrichtAb() throws Exception
+  void nichtNumerischerZahlungsterminBrichtNachDemLoeschenAb() throws Exception
   {
+    createBestand();
+
     // Known defect: surfaces as a raw NumberFormatException without the
-    // member or the column.
+    // member or the column, after the existing stock was deleted.
     NumberFormatException e = assertThrows(NumberFormatException.class,
         () -> importieren(zeile("Zahlungstermin", "Januar")));
 
     assertEquals("For input string: \"Januar\"", e.getMessage());
+    assertEquals(0, anzahl(Mitglied.class));
+    assertEquals(1, anzahl(Beitragsgruppe.class));
   }
 
   @Test
@@ -854,16 +858,24 @@ class MigrationIntegrationTest extends AbstractH2Test
   }
 
   @Test
-  void gleicherEigenschaftswertInZweiGruppenBrichtAb() throws Exception
+  void gleicherEigenschaftswertInZweiGruppenBrichtNachDemLoeschenAb()
+      throws Exception
   {
+    createBestand();
+
     // Known defect: the value is looked up without its group. The second
     // column maps to the Eigenschaft of the first group, the duplicate
     // assignment fails and the import stops after the stock was deleted.
     assertFalse(importieren(
         zeile("Eigenschaft_Sommer", "Tennis", "Eigenschaft_Winter", "Tennis")));
 
+    // Also a known defect: the raw SQL error is shown to the user.
     verify(monitor).log(contains(
         "Datensatz unvollstaending (Eigenschaften) -> Import wird abgebrochen"));
+    verify(monitor).log(contains("insert into EIGENSCHAFTEN"));
+    assertNull(mitglied("Otto"));
+    assertNull(einziges(Beitragsgruppe.class, "bezeichnung", "Altgruppe"));
+    assertNotNull(mitglied("Anna"));
     assertEquals(1, anzahl(Eigenschaft.class));
     assertEquals("Eigenschaft_Sommer",
         einziges(Eigenschaft.class, "bezeichnung", "Tennis")
@@ -889,15 +901,23 @@ class MigrationIntegrationTest extends AbstractH2Test
   }
 
   @Test
-  void felddefinitionOhneSpalteInDerDateiBrichtAb() throws Exception
+  void felddefinitionOhneSpalteInDerDateiBrichtNachDemLoeschenAb()
+      throws Exception
   {
+    createBestand();
     createFelddefinition("hobby", Datentyp.ZEICHENFOLGE);
 
     // Known defect: every Felddefinition needs a column in the file, a
-    // missing one surfaces as NullPointerException.
-    assertThrows(NullPointerException.class, () -> importieren(zeile()));
+    // missing one surfaces as NullPointerException after the stock was
+    // deleted and the first member was stored.
+    assertThrows(NullPointerException.class,
+        () -> importieren(zeile("Mitglieds_Nr", "1", "Vorname", "A"),
+            zeile("Mitglieds_Nr", "2", "Vorname", "B")));
 
-    assertNotNull(mitglied("Anna"));
+    assertNull(mitglied("Otto"));
+    assertNotNull(mitglied("A"));
+    assertNull(mitglied("B"));
+    assertEquals(1, anzahl(Mitglied.class));
   }
 
   @Test
