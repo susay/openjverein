@@ -363,7 +363,9 @@ public class BelegBuchungExport implements Exporter
   private void addPdfBeleg(Reporter reporter, ExportLayoutParam params,
       Beleg beleg, File file) throws IOException, DocumentException
   {
-    PdfReader reader = new PdfReader(file.getAbsolutePath());
+    // Read as bytes: a path makes iText memory-map the file, which keeps it
+    // locked on Windows after close().
+    PdfReader reader = new PdfReader(Files.readAllBytes(file.toPath()));
     // Reader muss bis zum Schließen des Dokuments geöffnet bleiben.
     pdfReaders.add(reader);
     PdfWriter writer = reporter.getWriter();
