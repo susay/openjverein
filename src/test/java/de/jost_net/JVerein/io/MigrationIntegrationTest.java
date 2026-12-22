@@ -72,7 +72,7 @@ import de.willuhn.util.ProgressMonitor;
  * covered: MigrationView (column assignment, dialogs) and
  * {@link CSVFileHelper}.
  */
-class MigrationIntegrationTest extends AbstractH2Test
+public class MigrationIntegrationTest extends AbstractH2Test
 {
   @TempDir
   Path tempDir;
@@ -104,7 +104,7 @@ class MigrationIntegrationTest extends AbstractH2Test
    * Valid row with all necessary columns; pairs of column name and value
    * override or add columns.
    */
-  private static Map<String, String> zeile(String... spalteUndWert)
+  public static Map<String, String> zeile(String... spalteUndWert)
   {
     Map<String, String> zeile = new LinkedHashMap<>();
     zeile.put("Mitglieds_Nr", "1");
@@ -136,19 +136,24 @@ class MigrationIntegrationTest extends AbstractH2Test
     return zeile;
   }
 
-  /**
-   * Runs the migration like MigrationView does, with every file column assigned
-   * to the internal column of the same name.
-   */
+  /** Column names of all rows, in order of first appearance. */
   @SafeVarargs
-  private boolean importieren(Map<String, String>... zeilen) throws Exception
+  public static Set<String> spalten(Map<String, String>... zeilen)
   {
     Set<String> spalten = new LinkedHashSet<>();
     for (Map<String, String> zeile : zeilen)
     {
       spalten.addAll(zeile.keySet());
     }
+    return spalten;
+  }
 
+  /** Writes the rows as ISO-8859-1 file migration.csv into the directory. */
+  @SafeVarargs
+  public static File csvDatei(Path dir, Map<String, String>... zeilen)
+      throws Exception
+  {
+    Set<String> spalten = spalten(zeilen);
     List<String> inhalt = new ArrayList<>();
     inhalt.add(String.join(";", spalten));
     for (Map<String, String> zeile : zeilen)
@@ -161,11 +166,22 @@ class MigrationIntegrationTest extends AbstractH2Test
       inhalt.add(String.join(";", werte));
     }
 
-    File file = tempDir.resolve("migration.csv").toFile();
+    File file = dir.resolve("migration.csv").toFile();
     Files.write(file.toPath(), inhalt, StandardCharsets.ISO_8859_1);
+    return file;
+  }
+
+  /**
+   * Runs the migration like MigrationView does, with every file column assigned
+   * to the internal column of the same name.
+   */
+  @SafeVarargs
+  private boolean importieren(Map<String, String>... zeilen) throws Exception
+  {
+    File file = csvDatei(tempDir, zeilen);
 
     Map<String, String> colMap = new HashMap<>();
-    for (String spalte : spalten)
+    for (String spalte : spalten(zeilen))
     {
       colMap.put(spalte, spalte);
     }
@@ -184,12 +200,12 @@ class MigrationIntegrationTest extends AbstractH2Test
     }
   }
 
-  private static <T extends DBObject> int anzahl(Class<T> type) throws Exception
+  public static <T extends DBObject> int anzahl(Class<T> type) throws Exception
   {
     return Einstellungen.getDBService().createList(type).size();
   }
 
-  private static <T extends DBObject> T einziges(Class<T> type, String spalte,
+  public static <T extends DBObject> T einziges(Class<T> type, String spalte,
       String wert) throws Exception
   {
     DBIterator<T> it = Einstellungen.getDBService().createList(type);
@@ -203,7 +219,7 @@ class MigrationIntegrationTest extends AbstractH2Test
     return result;
   }
 
-  private static Mitglied mitglied(String vorname) throws Exception
+  public static Mitglied mitglied(String vorname) throws Exception
   {
     return einziges(Mitglied.class, "vorname", vorname);
   }
@@ -213,7 +229,7 @@ class MigrationIntegrationTest extends AbstractH2Test
     return date == null ? null : new JVDateFormatTTMMJJJJ().format(date);
   }
 
-  private static Mitglied createBestand() throws Exception
+  public static Mitglied createBestand() throws Exception
   {
     Beitragsgruppe gruppe = (Beitragsgruppe) Einstellungen.getDBService()
         .createObject(Beitragsgruppe.class, null);
