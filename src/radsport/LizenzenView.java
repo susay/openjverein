@@ -7,6 +7,9 @@ import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.swt.widgets.TableItem;
 
@@ -41,10 +44,20 @@ public class LizenzenView extends AbstractView
   public void bind() throws Exception
   {
     GUI.getView().setTitle("Lizenzen");
-    if (!Lizenz.istEingerichtet())
+    Set<Lizenz.Feld> vorhandene = Lizenz.vorhandene(1);
+    if (vorhandene.isEmpty())
     {
-      zeigeEinrichtung();
+      zeigeEinrichtung("Die Lizenzdaten stehen in Zusatzfeldern beim Mitglied. "
+          + "Diese Felder fehlen noch.");
       return;
+    }
+    if (vorhandene.size() < Lizenz.Feld.values().length)
+    {
+      zeigeEinrichtung("Diese Version des Plugins hat neue Felder: "
+          + Stream.of(Lizenz.Feld.values())
+              .filter(f -> !vorhandene.contains(f)).map(f -> f.label)
+              .collect(Collectors.joining(", "))
+          + ".");
     }
 
     LabelGroup kopf = new LabelGroup(getParent(), "Übersicht");
@@ -62,7 +75,9 @@ public class LizenzenView extends AbstractView
     tabelle.addColumn("Name", "name");
     tabelle.addColumn("Geburtsdatum", "geburtsdatum",
         new DateFormatter(datum));
+    tabelle.addColumn("Nummer Landesverband", "verbandsnummer");
     tabelle.addColumn("Lizenz", "art");
+    tabelle.addColumn("Klasse / Funktion", "klasse");
     tabelle.addColumn("Nummer / UCI-ID", "nummer");
     tabelle.addColumn("Jahr", "jahr");
     tabelle.addColumn("Status", "status");
@@ -76,8 +91,10 @@ public class LizenzenView extends AbstractView
     tabelle.paint(getParent());
 
     ButtonArea b = new ButtonArea();
-    b.addButton("Lizenz bearbeiten", x -> bearbeite(), null, true,
+    b.addButton("Bearbeiten", x -> bearbeite(), null, true,
         "document-open.png");
+    b.addButton("Weitere Lizenz", Dialoge.aktion(this::weitere), null, false,
+        "list-add.png");
     b.addButton("Mitglied öffnen", x -> new MitgliedDetailAction()
         .handleAction(gewaehlt().getMitglied()), null, false,
         "user-friends.png");
@@ -88,18 +105,49 @@ public class LizenzenView extends AbstractView
     b.paint(getParent());
   }
 
-  private void zeigeEinrichtung() throws RemoteException
+  private void zeigeEinrichtung(String text) throws RemoteException
   {
     LabelGroup g = new LabelGroup(getParent(), "Einrichten");
-    g.addText("Die Lizenzdaten stehen in Zusatzfeldern beim Mitglied. Diese "
-        + "Felder fehlen noch. Bitte lege sie auf dem Rechner des Kassierers "
-        + "an. Der GF bekommt sie mit der nächsten Kopie.", true);
+    g.addText(text + " Bitte lege sie auf dem Rechner des Kassierers an. Der "
+        + "GF bekommt sie mit der nächsten Kopie.", true);
     ButtonArea b = new ButtonArea();
     b.addButton("Lizenzfelder anlegen", Dialoge.aktion(() -> {
-      Lizenz.richteEin();
+      pruefeHauptbestand();
+      Lizenz.richteEin(1);
       GUI.startView(LizenzenView.class, null);
     }), null, true, "list-add.png");
     b.paint(getParent());
+  }
+
+  /** Neue Felder kann nur der Hauptbestand an die Kopie weitergeben. */
+  private static void pruefeHauptbestand() throws Exception
+  {
+    if (new Austausch().standDerKopie() != null)
+    {
+      throw new ApplicationException("Hier wird mit einer Kopie gearbeitet. "
+          + "Bitte lege die Felder auf dem Rechner des Kassierers an und "
+          + "übernimm danach eine neue Kopie.");
+    }
+  }
+
+  private void weitere() throws Exception
+  {
+    Lizenz gewaehlt = gewaehlt();
+    Lizenz neu = gewaehlt.weitere();
+    if (neu == null)
+    {
+      pruefeHauptbestand();
+      int platz = Lizenz.plaetze() + 1;
+      Dialoge.bestaetige("Weitere Lizenz", "Für eine " + platz
+          + ". Lizenz je Mitglied fehlen noch Zusatzfelder. Sie werden "
+          + "einmal angelegt und gelten dann für alle Mitglieder. Der GF "
+          + "bekommt sie mit der nächsten Kopie.", List.of(),
+          "Felder anlegen");
+      Lizenz.richteEin(platz);
+      neu = gewaehlt.weitere();
+    }
+    new LizenzDialog(neu, alle, Lizenz.FUNKTION).open();
+    lade();
   }
 
   private static void faerbe(TableItem zeile)
@@ -153,7 +201,7 @@ public class LizenzenView extends AbstractView
   {
     Lizenz l = gewaehlt();
     Dialoge.aktion(() -> {
-      new LizenzDialog(l).open();
+      new LizenzDialog(l, alle, LizenzDialog.KEINE).open();
       lade();
     }).handleAction(null);
   }
@@ -172,13 +220,16 @@ public class LizenzenView extends AbstractView
     List<String> namen = new ArrayList<>();
     for (Lizenz l : alt)
     {
-      namen.add(l.getName() + ", " + l.getArt() + ", bisher "
+      namen.add(l.getName() + ", " + l.getArt()
+          + (l.getKlasse().isEmpty() ? "" : " " + l.getKlasse()) + ", bisher "
           + (l.getJahr().isEmpty() ? "ohne Jahr" : l.getJahr()));
     }
     Dialoge.bestaetige("Neues Lizenzjahr " + jahr,
         "Diese " + alt.size() + " Lizenzen werden für " + jahr + " auf „"
             + Lizenz.ERWARTET + "“ gesetzt. Rückfragen, Bestellung und "
-            + "Papierantrag werden geleert. Lizenzart und Nummer bleiben.",
+            + "Papierantrag werden geleert. Lizenzart, Klasse und Nummer "
+            + "bleiben. Bitte prüfe danach die Altersklassen, zum Beispiel "
+            + "beim Wechsel von U23 zu Elite.",
         namen, "Neues Jahr beginnen");
     for (Lizenz l : alt)
     {
@@ -190,14 +241,15 @@ public class LizenzenView extends AbstractView
   private void speichereListe() throws Exception
   {
     StringBuilder s = new StringBuilder("\uFEFF"); // damit Excel UTF-8 erkennt
-    csv(s, "Name", "Geburtsdatum", "Lizenz", "Nummer / UCI-ID", "Jahr",
-        "Status", "Rückfrage", "Bis", "Verbandsportal bestellt",
+    csv(s, "Name", "Geburtsdatum", "Mitgliedsnummer Landesverband", "Lizenz",
+        "Klasse / Funktion", "Nummer / UCI-ID", "Jahr", "Status", "Rückfrage", "Bis", "Verbandsportal bestellt",
         "Papierantrag");
     for (Lizenz l : gefiltert())
     {
       csv(s, l.getName(),
           l.getGeburtsdatum() == null ? "" : datum.format(l.getGeburtsdatum()),
-          l.getArt(), l.getNummer(), l.getJahr(), l.getStatus(), l.getFrage(),
+          l.getVerbandsnummer(), l.getArt(), l.getKlasse(), l.getNummer(),
+          l.getJahr(), l.getStatus(), l.getFrage(),
           l.getFrist() == null ? "" : datum.format(l.getFrist()),
           l.getPortal(), l.getPapier());
     }

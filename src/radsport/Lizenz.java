@@ -7,9 +7,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.keys.Datentyp;
@@ -20,15 +25,38 @@ import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.util.ApplicationException;
 
 /**
- * Lizenz eines Mitglieds. Die Angaben stehen in normalen Zusatzfeldern von
- * OpenJVerein. Sie bleiben also auch ohne dieses Plugin erhalten und lassen
- * sich dort bearbeiten, auswerten und exportieren.
+ * Eine Lizenz eines Mitglieds und seine Nummer beim Landesverband. Die
+ * Angaben stehen in normalen Zusatzfeldern von OpenJVerein. Sie bleiben also
+ * auch ohne dieses Plugin erhalten und lassen sich dort bearbeiten, auswerten
+ * und exportieren.
+ * <p>
+ * Hat jemand mehrere Lizenzen, bekommt jede einen eigenen Platz mit eigenen
+ * Zusatzfeldern. Die Felder ab Platz 2 entstehen erst bei Bedarf.
  */
 public final class Lizenz
 {
   static final String RENNSPORT = "Rennsport";
 
-  static final List<String> ARTEN = List.of(RENNSPORT, "Breitensport");
+  static final String BREITENSPORT = "Breitensport";
+
+  static final String FUNKTION = "Funktion";
+
+  static final List<String> ARTEN = List.of(RENNSPORT, BREITENSPORT,
+      FUNKTION);
+
+  /**
+   * Vorschläge nach Sportordnung 04/2025 (4.5 und 5.1) und Gebührenordnung
+   * 2027 des Radsportverbands NRW. Andere Werte lassen sich frei eintragen
+   * und stehen danach auch zur Auswahl.
+   */
+  private static final Map<String, List<String>> KLASSEN = Map.of(RENNSPORT,
+      List.of("Elite", "Masters", "U23", "Junioren U19", "Jugend U17",
+          "Schüler U15", "Schüler U13", "Schüler U11"),
+      FUNKTION,
+      List.of("Kommissär", "Kampfrichter", "Schiedsrichter", "Spielleiter",
+          "Sportlicher Leiter", "Betreuer", "Mechaniker", "Physiotherapeut",
+          "Mannschaftsarzt", "Fahrer", "Schrittmacher", "Veranstalter",
+          "Organisator"));
 
   static final String ERWARTET = "erwartet";
 
@@ -40,7 +68,23 @@ public final class Lizenz
 
   enum Feld
   {
+    /** Hat jedes gemeldete Mitglied, auch ohne Lizenz. */
+    VERBANDSNUMMER("Mitgliedsnummer Landesverband", Datentyp.ZEICHENFOLGE, 50)
+    {
+      @Override
+      String schluessel(int platz)
+      {
+        return "landesverband_nummer";
+      }
+
+      @Override
+      String label(int platz)
+      {
+        return label;
+      }
+    },
     ART("Lizenzart", Datentyp.ZEICHENFOLGE, 50),
+    KLASSE("Lizenzklasse / Funktion", Datentyp.ZEICHENFOLGE, 50),
     NUMMER("Lizenznummer / UCI-ID", Datentyp.ZEICHENFOLGE, 50),
     JAHR("Lizenzjahr", Datentyp.GANZZAHL, 4),
     STATUS("Lizenzstatus", Datentyp.ZEICHENFOLGE, 50),
@@ -62,25 +106,34 @@ public final class Lizenz
       this.laenge = laenge;
     }
 
-    private String schluessel()
+    String schluessel(int platz)
     {
-      return "lizenz_" + name().toLowerCase(Locale.ROOT);
+      return "lizenz" + (platz == 1 ? "" : platz) + "_"
+          + name().toLowerCase(Locale.ROOT);
+    }
+
+    String label(int platz)
+    {
+      return platz == 1 ? label : platz + ". Lizenz: " + label;
     }
   }
 
   private final Mitglied mitglied;
 
+  private final int platz;
+
   private final Map<Feld, Object> werte = new HashMap<>();
 
-  Lizenz(Mitglied mitglied)
+  Lizenz(Mitglied mitglied, int platz)
   {
     this.mitglied = mitglied;
+    this.platz = platz;
   }
 
   // ------------------------------------------------------------ Zusatzfelder
 
-  /** Vorhandene Felddefinitionen des Plugins. */
-  private static Map<Feld, Felddefinition> definitionen()
+  /** Vorhandene Felddefinitionen des Plugins für einen Platz. */
+  private static Map<Feld, Felddefinition> definitionen(int platz)
       throws RemoteException
   {
     Map<Feld, Felddefinition> erg = new HashMap<>();
@@ -91,7 +144,7 @@ public final class Lizenz
       Felddefinition d = it.next();
       for (Feld f : Feld.values())
       {
-        if (f.schluessel().equals(d.getName()))
+        if (f.schluessel(platz).equals(d.getName()))
         {
           erg.put(f, d);
         }
@@ -100,23 +153,40 @@ public final class Lizenz
     return erg;
   }
 
-  static boolean istEingerichtet() throws RemoteException
+  /** Felder, die es in dieser Datenbank für einen Platz schon gibt. */
+  static Set<Feld> vorhandene(int platz) throws RemoteException
   {
-    return definitionen().size() == Feld.values().length;
+    return definitionen(platz).keySet();
+  }
+
+  Set<Feld> vorhandene() throws RemoteException
+  {
+    return vorhandene(platz);
+  }
+
+  /** So viele Lizenzen je Mitglied sind in dieser Datenbank möglich. */
+  static int plaetze() throws RemoteException
+  {
+    int n = 1;
+    while (vorhandene(n + 1).contains(Feld.ART))
+    {
+      n++;
+    }
+    return n;
   }
 
   /** Legt fehlende Zusatzfelder an. */
-  static void richteEin() throws RemoteException, ApplicationException
+  static void richteEin(int platz) throws RemoteException, ApplicationException
   {
-    Map<Feld, Felddefinition> da = definitionen();
+    Map<Feld, Felddefinition> da = definitionen(platz);
     for (Feld f : Feld.values())
     {
       if (!da.containsKey(f))
       {
         Felddefinition d = Einstellungen.getDBService()
             .createObject(Felddefinition.class, null);
-        d.setName(f.schluessel());
-        d.setLabel(f.label);
+        d.setName(f.schluessel(platz));
+        d.setLabel(f.label(platz));
         d.setDatentyp(f.typ);
         d.setLaenge(f.laenge);
         d.store();
@@ -126,10 +196,49 @@ public final class Lizenz
 
   // ----------------------------------------------------------- Laden, Suchen
 
-  /** Alle heutigen Mitglieder, mit und ohne Lizenz. */
+  /**
+   * Alle heutigen Mitglieder mit ihren Lizenzen. Wer keine Lizenz hat, steht
+   * einmal ohne Lizenz in der Liste.
+   */
   static List<Lizenz> alle() throws RemoteException
   {
-    Map<String, Lizenz> erg = new java.util.LinkedHashMap<>();
+    Map<String, List<Lizenz>> erg = new LinkedHashMap<>();
+    int plaetze = plaetze();
+    for (int platz = 1; platz <= plaetze; platz++)
+    {
+      lade(platz).forEach((id, l) -> erg
+          .computeIfAbsent(id, x -> new ArrayList<>()).add(l));
+    }
+    List<Lizenz> liste = new ArrayList<>();
+    for (List<Lizenz> l : erg.values())
+    {
+      List<Lizenz> belegt = l.stream().filter(Lizenz::hatLizenz).toList();
+      liste.addAll(belegt.isEmpty() ? l.subList(0, 1) : belegt);
+    }
+    return liste;
+  }
+
+  /**
+   * Der erste freie Platz desselben Mitglieds, oder null, wenn dafür erst
+   * Zusatzfelder anzulegen sind.
+   */
+  Lizenz weitere() throws RemoteException
+  {
+    int plaetze = plaetze();
+    for (int p = 1; p <= plaetze; p++)
+    {
+      Lizenz l = lade(p).get(mitglied.getID());
+      if (l != null && !l.hatLizenz())
+      {
+        return l;
+      }
+    }
+    return null;
+  }
+
+  private static Map<String, Lizenz> lade(int platz) throws RemoteException
+  {
+    Map<String, Lizenz> erg = new LinkedHashMap<>();
     DBIterator<Mitglied> it = Einstellungen.getDBService()
         .createList(Mitglied.class);
     it.addFilter("adresstyp = 1");
@@ -139,9 +248,9 @@ public final class Lizenz
     while (it.hasNext())
     {
       Mitglied m = it.next();
-      erg.put(m.getID(), new Lizenz(m));
+      erg.put(m.getID(), new Lizenz(m, platz));
     }
-    for (Map.Entry<Feld, Felddefinition> d : definitionen().entrySet())
+    for (Map.Entry<Feld, Felddefinition> d : definitionen(platz).entrySet())
     {
       DBIterator<Zusatzfelder> felder = Einstellungen.getDBService()
           .createList(Zusatzfelder.class);
@@ -156,7 +265,7 @@ public final class Lizenz
         }
       }
     }
-    return new ArrayList<>(erg.values());
+    return erg;
   }
 
   private static Object lies(Feld f, Zusatzfelder z) throws RemoteException
@@ -174,7 +283,7 @@ public final class Lizenz
   void speichere(Map<Feld, Object> neu)
       throws RemoteException, ApplicationException
   {
-    Map<Feld, Felddefinition> definitionen = definitionen();
+    Map<Feld, Felddefinition> definitionen = definitionen(platz);
     for (Map.Entry<Feld, Object> e : neu.entrySet())
     {
       Feld f = e.getKey();
@@ -236,9 +345,19 @@ public final class Lizenz
     return mitglied.getGeburtsdatum();
   }
 
+  public String getVerbandsnummer()
+  {
+    return text(Feld.VERBANDSNUMMER);
+  }
+
   public String getArt()
   {
     return text(Feld.ART);
+  }
+
+  public String getKlasse()
+  {
+    return text(Feld.KLASSE);
   }
 
   public String getNummer()
@@ -266,15 +385,14 @@ public final class Lizenz
     return (Date) werte.get(Feld.FRIST);
   }
 
-  /** Beim Verband sind nur Rennsportlizenzen zusätzlich zu bestellen. */
   public String getPortal()
   {
-    return istRennsport() ? jaNein(Feld.PORTAL) : "";
+    return brauchtPortal() ? jaNein(Feld.PORTAL) : "";
   }
 
   public String getPapier()
   {
-    return istRennsport() ? jaNein(Feld.PAPIER) : "";
+    return brauchtPortal() ? jaNein(Feld.PAPIER) : "";
   }
 
   private String jaNein(Feld f)
@@ -295,9 +413,23 @@ public final class Lizenz
     return !getArt().isEmpty();
   }
 
-  boolean istRennsport()
+  /**
+   * Breitensportlizenzen dürfen beim Verband nicht bestellt werden, alle
+   * anderen Lizenzen stehen in seiner Gebührenordnung.
+   */
+  boolean brauchtPortal()
   {
-    return RENNSPORT.equals(getArt());
+    return hatLizenz() && !BREITENSPORT.equals(getArt());
+  }
+
+  /** Vorschläge und alles, was der Verein selbst schon eingetragen hat. */
+  static List<String> klassen(String art, Collection<Lizenz> alle)
+  {
+    Set<String> erg = new LinkedHashSet<>(
+        KLASSEN.getOrDefault(art, List.of()));
+    alle.stream().filter(l -> l.getArt().equals(art)).map(Lizenz::getKlasse)
+        .filter(k -> !k.isEmpty()).sorted().forEach(erg::add);
+    return new ArrayList<>(erg);
   }
 
   boolean istUeberfaellig()
@@ -314,7 +446,8 @@ public final class Lizenz
     ERWARTET("Antrag erwartet"), RUECKFRAGE("Rückfrage offen"),
     BESTELLEN("Im Verbandsportal noch zu bestellen"),
     PAPIER("Papierantrag noch nicht verschickt"),
-    OHNE("Mitglieder ohne Lizenz");
+    OHNE("Mitglieder ohne Lizenz"), MITGLIEDER("Alle Mitglieder"),
+    OHNE_NUMMER("Mitglieder ohne Nummer beim Landesverband");
 
     private final String text;
 
@@ -336,6 +469,8 @@ public final class Lizenz
         case BESTELLEN -> l.getPortal().equals("Nein");
         case PAPIER -> l.getPapier().equals("Nein");
         case OHNE -> !l.hatLizenz();
+        case MITGLIEDER -> true;
+        case OHNE_NUMMER -> l.getVerbandsnummer().isEmpty();
       };
     }
 
@@ -349,14 +484,18 @@ public final class Lizenz
   static String zusammenfassung(Collection<Lizenz> alle)
   {
     List<Lizenz> l = alle.stream().filter(Lizenz::hatLizenz).toList();
-    long rennsport = l.stream().filter(Lizenz::istRennsport).count();
-    long bestellt = l.stream().filter(x -> x.getPortal().equals("Ja")).count();
+    List<Lizenz> portal = l.stream().filter(Lizenz::brauchtPortal).toList();
+    long bestellt = portal.stream().filter(x -> x.getPortal().equals("Ja"))
+        .count();
     long fragen = l.stream().filter(Filter.RUECKFRAGE::passt).count();
     long spaet = l.stream().filter(Lizenz::istUeberfaellig).count();
-    return l.size() + " Lizenzen: " + rennsport + " Rennsport, "
-        + (l.size() - rennsport) + " Breitensport. Im Verbandsportal bestellt: "
-        + bestellt + " von " + rennsport + " Rennsportlizenzen. Offene "
-        + "Rückfragen: " + fragen
+    Map<String, Long> arten = l.stream().collect(Collectors.groupingBy(
+        Lizenz::getArt, TreeMap::new, Collectors.counting()));
+    return l.size() + " Lizenzen" + arten.entrySet().stream()
+        .map(e -> e.getValue() + " " + e.getKey())
+        .collect(Collectors.joining(", ", l.isEmpty() ? "" : ": ", "."))
+        + " Im Verbandsportal bestellt: " + bestellt + " von " + portal.size()
+        + ". Offene Rückfragen: " + fragen
         + (spaet == 0 ? "." : ", davon " + spaet + " überfällig.");
   }
 
