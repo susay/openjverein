@@ -59,6 +59,16 @@ import de.willuhn.util.ProgressMonitor;
 
 public class MitgliederImport implements Importer
 {
+  /** Feste Spalten, die der Import auswertet */
+  private static final Set<String> SPALTEN = Set.of(
+      "abweichende_zahlerid", "adressierungszusatz", "adresstyp", "anrede",
+      "austritt", "beitragsgruppe", "bic", "eintritt", "email",
+      "externemitgliedsnummer", "geburtsdatum", "geschlecht", "handy", "iban",
+      "id", "individuellerbeitrag", "kontoinhaber", "kuendigung",
+      "mandatdatum", "mandatid", "mandatversion", "name", "ort", "personenart",
+      "plz", "staat", "sterbetag", "strasse", "telefondienstlich",
+      "telefonprivat", "titel", "vermerk1", "vermerk2", "voll_zahlerid",
+      "vorname", "zahlungsrhythmus", "zahlungstermin", "zahlungsweg");
 
   @Override
   public void doImport(Object context, IOFormat format, File file,
@@ -184,6 +194,9 @@ public class MitgliederImport implements Importer
           // Sekundaere Beitragsgruppe nicht vorhanden
         }
       }
+
+      meldeUnbekannteSpalten(results.getMetaData(), zusfeldList,
+          eigenschaftList, sekundaerList, monitor);
 
       DBTransaction.starten();
       int anz = 0;
@@ -1364,6 +1377,40 @@ public class MitgliederImport implements Importer
       DBTransaction.rollback();
       monitor.log("Import abgebrochen: " + e.getMessage());
       Logger.error("Fehler", e);
+    }
+  }
+
+  /**
+   * Nennt Spalten, deren Inhalt nicht übernommen wird, zum Beispiel wegen eines
+   * Tippfehlers oder weil das Zusatzfeld noch nicht angelegt ist.
+   */
+  private static void meldeUnbekannteSpalten(ResultSetMetaData meta,
+      List<Felddefinition> zusatzfelder, List<Eigenschaft> eigenschaften,
+      List<Beitragsgruppe> sekundaere, ProgressMonitor monitor)
+      throws SQLException, RemoteException
+  {
+    Set<String> bekannt = new HashSet<>(SPALTEN);
+    for (Felddefinition f : zusatzfelder)
+    {
+      bekannt.add(("zusatzfeld_" + f.getName()).toLowerCase(Locale.ROOT));
+    }
+    for (Eigenschaft e : eigenschaften)
+    {
+      bekannt.add(
+          ("eigenschaft_" + e.getBezeichnung()).toLowerCase(Locale.ROOT));
+    }
+    for (Beitragsgruppe bg : sekundaere)
+    {
+      bekannt
+          .add(("sekundaer_" + bg.getBezeichnung()).toLowerCase(Locale.ROOT));
+    }
+    for (int i = 1; i <= meta.getColumnCount(); i++)
+    {
+      String spalte = meta.getColumnLabel(i);
+      if (!bekannt.contains(spalte.toLowerCase(Locale.ROOT)))
+      {
+        monitor.log("Unbekannte Spalte, wird nicht importiert: " + spalte);
+      }
     }
   }
 
