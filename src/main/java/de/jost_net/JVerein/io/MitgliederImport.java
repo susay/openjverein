@@ -33,6 +33,7 @@ import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.jost_net.JVerein.keys.Staat;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
@@ -1474,6 +1475,19 @@ public class MitgliederImport implements Importer
     }
     String meldung = "Beitragsgruppen nicht gefunden: "
         + String.join(", ", namen);
+    // Vor der Rückfrage prüfen, damit niemand umsonst Beiträge eingibt
+    if (!Schreibrecht.BEITRAGSDATEN.isErlaubt())
+    {
+      throw new ApplicationException(meldung
+          + ". Diese Installation darf keine Beitragsgruppen anlegen. "
+          + "Bitte dort anlegen, wo \"" + Schreibrecht.BEITRAGSDATEN.getText()
+          + "\" geändert werden darf.");
+    }
+    if (!zeile.hatSpalte("id"))
+    {
+      // Ohne ID legt der Import nur neue Mitglieder an
+      Schreibrecht.MITGLIEDER.pruefe();
+    }
     boolean anlegen;
     try
     {

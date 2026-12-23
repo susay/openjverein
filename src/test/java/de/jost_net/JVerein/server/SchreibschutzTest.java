@@ -3,18 +3,24 @@ package de.jost_net.JVerein.server;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 
+import java.io.File;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.Set;
 
 import org.junit.jupiter.api.*;
+import org.mockito.MockedConstruction;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
 import de.jost_net.JVerein.io.AbrechnungSEPA;
+import de.jost_net.JVerein.io.MitgliederImport;
 import de.jost_net.JVerein.keys.*;
 import de.jost_net.JVerein.rmi.*;
 import de.jost_net.JVerein.util.SteuerUtil;
@@ -203,5 +209,40 @@ class SchreibschutzTest extends AbstractH2Test
       if (!AbstractSchreibschutzDBObject.isZugeordnet(t)) fehlt.append(t).append(" nicht zugeordnet; ");
     }
     assertEquals("VersionImpl ohne Schutz; ", fehlt.toString());
+  }
+
+  private void importiere(String csv) throws Exception
+  {
+    File f = File.createTempFile("schreibschutz", ".csv");
+    f.deleteOnExit();
+    Files.writeString(f.toPath(), csv);
+    new MitgliederImport().doImport(null, null, f, "UTF-8",
+        mock(ProgressMonitor.class));
+  }
+
+  @Test
+  void importLegtOhneRechtKeineBeitragsgruppeAn() throws Exception
+  {
+    try (MockedConstruction<BeitragsgruppenAnlegenDialog> dialog = mockConstruction(
+        BeitragsgruppenAnlegenDialog.class))
+    {
+      gf();
+      String csv = "name;vorname;beitragsgruppe;eintritt;geburtsdatum\n"
+          + "Neu;Nora;Jugend;01.01.2020;01.01.2010\n";
+      String gfMeldung = assertThrows(ApplicationException.class,
+          () -> importiere(csv)).getMessage();
+      assertTrue(gfMeldung.contains("nicht gefunden: Jugend"), gfMeldung);
+      assertTrue(gfMeldung.contains("darf keine Beitragsgruppen anlegen"),
+          gfMeldung);
+
+      gesperrt = EnumSet.of(Schreibrecht.MITGLIEDER);
+      String ksMeldung = assertThrows(ApplicationException.class,
+          () -> importiere(csv)).getMessage();
+      assertTrue(ksMeldung.contains("Schreibschutz"), ksMeldung);
+
+      assertEquals(0, dialog.constructed().size());
+      assertEquals(1, Einstellungen.getDBService()
+          .createList(Beitragsgruppe.class).size());
+    }
   }
 }
