@@ -68,7 +68,8 @@ public abstract class AbstractMitgliedListeView extends AbstractView
     if (anzahlbeitragsgruppe == 0)
     {// TODO braucht man das hier wiklich?
       new LabelInput("Noch keine Beitragsgruppe erfaßt. Bitte unter "
-          + "Administration|Beitragsgruppen erfassen.").paint(getParent());
+          + "Administration|Beitragsgruppen erfassen oder Mitglieder "
+          + "importieren.").paint(getParent());
     }
 
     getFilter();
@@ -80,10 +81,11 @@ public abstract class AbstractMitgliedListeView extends AbstractView
     }
     ButtonArea buttons = new ButtonArea();
     buttons.addButton(getHilfeButton());
+    // Der Import legt fehlende Beitragsgruppen selbst an
+    buttons.addButton("Import", new MitgliederImportAction(), null, false,
+        "file-import.png");
     if (anzahlbeitragsgruppe > 0)
     {
-      buttons.addButton("Import", new MitgliederImportAction(), null, false,
-          "file-import.png");
       buttons.addButton(control.getExportButton());
       buttons.addButton(new NewButton(getDetailAction()));
     }

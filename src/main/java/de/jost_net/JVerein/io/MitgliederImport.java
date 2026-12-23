@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +27,8 @@ import jakarta.mail.internet.AddressException;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog.NeueGruppe;
 import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
@@ -53,6 +56,7 @@ import de.jost_net.OBanToo.SEPA.SEPAException;
 import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.datasource.rmi.ObjectNotFoundException;
 import de.willuhn.jameica.gui.dialogs.YesNoDialog;
+import de.willuhn.jameica.system.OperationCanceledException;
 import de.willuhn.logging.Logger;
 import de.willuhn.util.ApplicationException;
 import de.willuhn.util.ProgressMonitor;
@@ -131,6 +135,8 @@ public class MitgliederImport implements Importer
       }
       results.beforeFirst();
 
+      List<NeueGruppe> neueGruppen = frageFehlendeBeitragsgruppen(results);
+
       /* Zusatzfelder ermitteln und in Liste ablegen */
       DBIterator<Felddefinition> felddefinitionIt = Einstellungen.getDBService()
           .createList(Felddefinition.class);
@@ -186,6 +192,12 @@ public class MitgliederImport implements Importer
       }
 
       DBTransaction.starten();
+      for (NeueGruppe neu : neueGruppen)
+      {
+        neu.gruppe().store();
+        monitor.log("Beitragsgruppe angelegt: "
+            + neu.gruppe().getBezeichnung());
+      }
       int anz = 0;
       int zeilen = results.getFetchSize();
       // Zeilen mit voll_zahlerid werden erst im zweiten Durchlauf
@@ -1362,8 +1374,154 @@ public class MitgliederImport implements Importer
     catch (Exception e)
     {
       DBTransaction.rollback();
-      monitor.log("Import abgebrochen: " + e.getMessage());
       Logger.error("Fehler", e);
+      // Nicht nur protokollieren, sonst meldet der Dialog einen Erfolg
+      throw new ApplicationException("Import abgebrochen: " + e.getMessage(),
+          e);
+    }
+  }
+
+  /**
+   * Sucht vor dem ersten Speichern in allen Zeilen nach Beitragsgruppen, die es
+   * noch nicht gibt, und fragt gesammelt nach den Beiträgen dafür.
+   *
+   * @return die neuen, noch nicht gespeicherten Beitragsgruppen. Leer, wenn
+   *         keine fehlt.
+   */
+  private List<NeueGruppe> frageFehlendeBeitragsgruppen(ResultSet results)
+      throws Exception
+  {
+    List<NeueGruppe> neue = new ArrayList<>();
+    ZeilenLeser zeile = new ZeilenLeser(results);
+    if (!zeile.hatSpalte("beitragsgruppe"))
+    {
+      return neue;
+    }
+
+    Map<String, Integer> anzahl = new LinkedHashMap<>();
+    Set<String> angehoerige = new HashSet<>();
+    results.beforeFirst();
+    while (results.next())
+    {
+      String mitgliedstyp = zeile.zelle("adresstyp");
+      if (mitgliedstyp != null && !mitgliedstyp.equals(Mitgliedstyp.MITGLIED))
+      {
+        continue;
+      }
+      String bezeichnung = zeile.zelle("beitragsgruppe");
+      if (bezeichnung == null)
+      {
+        throw new ApplicationException(
+            "Zeile " + results.getRow() + ": Beitragsgruppe fehlt");
+      }
+      anzahl.merge(bezeichnung, 1, Integer::sum);
+      if (zeile.zelle("voll_zahlerid") != null)
+      {
+        angehoerige.add(bezeichnung);
+      }
+    }
+    results.beforeFirst();
+
+    for (Map.Entry<String, Integer> eintrag : anzahl.entrySet())
+    {
+      String bezeichnung = eintrag.getKey();
+      DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
+          .createList(Beitragsgruppe.class);
+      it.addFilter("bezeichnung = ?", bezeichnung);
+      boolean vorhanden = false;
+      boolean sekundaer = false;
+      while (it.hasNext())
+      {
+        if (Boolean.TRUE.equals(it.next().getSekundaer()))
+        {
+          sekundaer = true;
+        }
+        else
+        {
+          vorhanden = true;
+        }
+      }
+      if (vorhanden)
+      {
+        continue;
+      }
+      if (sekundaer)
+      {
+        throw new ApplicationException("Die Beitragsgruppe " + bezeichnung
+            + " ist nur als sekundäre Beitragsgruppe vorhanden");
+      }
+      Beitragsgruppe bg = (Beitragsgruppe) Einstellungen.getDBService()
+          .createObject(Beitragsgruppe.class, null);
+      bg.setBezeichnung(bezeichnung);
+      bg.setSekundaer(false);
+      bg.setBeitragsArt(angehoerige.contains(bezeichnung)
+          ? ArtBeitragsart.FAMILIE_ANGEHOERIGER.getKey()
+          : ArtBeitragsart.NORMAL.getKey());
+      bg.setHasAltersstaffel(false);
+      bg.setArbeitseinsatzStunden(BigDecimal.ZERO);
+      bg.setArbeitseinsatzBetrag(BigDecimal.ZERO);
+      neue.add(new NeueGruppe(bg, eintrag.getValue()));
+    }
+    if (neue.isEmpty())
+    {
+      return neue;
+    }
+
+    List<String> namen = new ArrayList<>();
+    for (NeueGruppe neu : neue)
+    {
+      namen.add(neu.gruppe().getBezeichnung());
+    }
+    String meldung = "Beitragsgruppen nicht gefunden: "
+        + String.join(", ", namen);
+    boolean anlegen;
+    try
+    {
+      anlegen = new BeitragsgruppenAnlegenDialog(neue).open();
+    }
+    catch (OperationCanceledException e)
+    {
+      anlegen = false;
+    }
+    if (!anlegen)
+    {
+      throw new ApplicationException(meldung);
+    }
+    return neue;
+  }
+
+  /** Liest Zellen der aktuellen Zeile, auch wenn die Spalte fehlt. */
+  private static class ZeilenLeser
+  {
+    private final ResultSet results;
+
+    /** Namen der Spalten der Datei in Kleinschreibung */
+    private final Set<String> spalten = new HashSet<>();
+
+    private ZeilenLeser(ResultSet results) throws SQLException
+    {
+      this.results = results;
+      ResultSetMetaData meta = results.getMetaData();
+      for (int i = 1; i <= meta.getColumnCount(); i++)
+      {
+        spalten.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
+      }
+    }
+
+    private boolean hatSpalte(String spalte)
+    {
+      return spalten.contains(spalte);
+    }
+
+    /** Inhalt der Zelle, null wenn die Spalte fehlt oder die Zelle leer ist. */
+    private String zelle(String spalte) throws SQLException
+    {
+      if (!hatSpalte(spalte))
+      {
+        return null;
+      }
+      String wert = results.getString(spalte);
+      return wert == null || wert.isBlank() ? null : wert;
     }
   }
 
@@ -1383,8 +1541,7 @@ public class MitgliederImport implements Importer
   {
     private final ResultSet results;
 
-    /** Namen der Spalten der Datei in Kleinschreibung */
-    private final Set<String> spalten = new HashSet<>();
+    private final ZeilenLeser leser;
 
     /** Zeilen in der Reihenfolge, in der sie verarbeitet werden */
     private final List<Integer> reihenfolge = new ArrayList<>();
@@ -1410,11 +1567,7 @@ public class MitgliederImport implements Importer
         throws SQLException, ApplicationException, RemoteException
     {
       this.results = results;
-      ResultSetMetaData meta = results.getMetaData();
-      for (int i = 1; i <= meta.getColumnCount(); i++)
-      {
-        spalten.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
-      }
+      this.leser = new ZeilenLeser(results);
       planen();
     }
 
@@ -1475,12 +1628,7 @@ public class MitgliederImport implements Importer
      */
     private String zelle(String spalte) throws SQLException
     {
-      if (!spalten.contains(spalte))
-      {
-        return null;
-      }
-      String wert = results.getString(spalte);
-      return wert == null || wert.isBlank() ? null : wert;
+      return leser.zelle(spalte);
     }
 
     private void planen()
