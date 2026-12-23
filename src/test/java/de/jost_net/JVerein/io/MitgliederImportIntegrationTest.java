@@ -3,6 +3,7 @@ package de.jost_net.JVerein.io;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -16,7 +17,9 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +29,8 @@ import org.mockito.Mockito;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog.NeueGruppe;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
@@ -37,6 +42,8 @@ import de.jost_net.JVerein.rmi.Mitgliedstyp;
 import de.jost_net.JVerein.server.AbstractH2Test;
 import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.jameica.gui.dialogs.YesNoDialog;
+import de.willuhn.jameica.system.OperationCanceledException;
+import de.willuhn.util.ApplicationException;
 import de.willuhn.util.ProgressMonitor;
 import de.jost_net.JVerein.rmi.Eigenschaft;
 import de.jost_net.JVerein.rmi.EigenschaftGruppe;
@@ -51,6 +58,14 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
 
   private boolean dialogAntwort = true;
 
+  private MockedConstruction<BeitragsgruppenAnlegenDialog> gruppenDialoge;
+
+  /** Eingabe im Dialog für fehlende Beitragsgruppen, null = abbrechen */
+  private BigDecimal eingabe = null;
+
+  /** Name der Gruppe -> Anzahl der Zeilen, wie sie der Dialog bekommen hat */
+  private final Map<String, Integer> gefragt = new LinkedHashMap<>();
+
   private ProgressMonitor monitor;
 
   @BeforeEach
@@ -61,6 +76,11 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     dialoge = Mockito.mockConstruction(YesNoDialog.class,
         (dialog, context) -> when(dialog.open())
             .thenAnswer(invocation -> dialogAntwort));
+
+    gruppenDialoge = Mockito.mockConstruction(
+        BeitragsgruppenAnlegenDialog.class,
+        (dialog, context) -> when(dialog.open()).thenAnswer(
+            invocation -> beantworte((List<?>) context.arguments().get(0))));
 
     Einstellungen.setEinstellung(Property.EXTERNEMITGLIEDSNUMMER, false);
     Einstellungen.setEinstellung(Property.EINTRITTSDATUMPFLICHT, false);
@@ -86,6 +106,23 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
   {
     if (dialoge != null)
       dialoge.close();
+    if (gruppenDialoge != null)
+      gruppenDialoge.close();
+  }
+
+  private boolean beantworte(List<?> gruppen) throws Exception
+  {
+    for (Object o : gruppen)
+    {
+      NeueGruppe neu = (NeueGruppe) o;
+      gefragt.put(neu.gruppe().getBezeichnung(), neu.zeilen());
+      neu.gruppe().setBetrag(eingabe);
+    }
+    if (eingabe == null)
+    {
+      throw new OperationCanceledException();
+    }
+    return true;
   }
 
   private void importieren(File file) throws Exception
@@ -95,8 +132,10 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
 
   private void importFehler(File file, String meldung) throws Exception
   {
-    importieren(file);
-    verify(monitor).log(contains("Import abgebrochen: " + meldung));
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> importieren(file));
+    assertTrue(e.getMessage().startsWith("Import abgebrochen: " + meldung),
+        e.getMessage());
   }
 
   private int anzahlMitglieder() throws Exception
@@ -418,7 +457,114 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Gibtesnicht;-1;
         -1;Mustermann;Berta;Vollzahler;;"""),
-        "Zeile 1: Beitragsgruppe nicht gefunden: Gibtesnicht");
+        "Beitragsgruppen nicht gefunden: Gibtesnicht");
+  }
+
+  @Test
+  void fehlendeBeitragsgruppenWerdenGesammeltAngelegt() throws Exception
+  {
+    eingabe = new BigDecimal("36.00");
+
+    importieren(csv("""
+        name;vorname;adresstyp;beitragsgruppe
+        Mustermann;Anna;1;Jugend
+        Mustermann;Berta;1;Vollzahler
+        Mustermann;Carla;2;Nichtmitglied
+        Mustermann;Dora;1;Erwachsene
+        Mustermann;Emil;1;Jugend"""));
+
+    assertEquals(Map.of("Jugend", 2, "Erwachsene", 1), gefragt);
+    assertEquals(1, gruppenDialoge.constructed().size());
+    Beitragsgruppe jugend = getBeitragsgruppe("Jugend");
+    assertEquals(0, eingabe.compareTo(jugend.getBetrag()));
+    assertEquals(ArtBeitragsart.NORMAL, jugend.getBeitragsArt());
+    assertEquals(jugend.getID(),
+        getMitgliedMitVorname("Emil").getBeitragsgruppe().getID());
+    assertEquals(5, anzahlMitglieder());
+  }
+
+  @Test
+  void vorhandeneBeitragsgruppenFragenNicht() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Vollzahler"""));
+
+    assertEquals(0, gruppenDialoge.constructed().size());
+  }
+
+  @Test
+  void neueBeitragsgruppeMitVollzahlerIstFamilienangehoeriger()
+      throws Exception
+  {
+    eingabe = BigDecimal.ZERO;
+
+    importieren(csv("""
+        id;name;vorname;beitragsgruppe;voll_zahlerid
+        -1;Mustermann;Max;Neu Zahler;
+        ;Mustermann;Anna;Neu Familie;-1"""));
+
+    assertEquals(ArtBeitragsart.NORMAL,
+        getBeitragsgruppe("Neu Zahler").getBeitragsArt());
+    assertEquals(ArtBeitragsart.FAMILIE_ANGEHOERIGER,
+        getBeitragsgruppe("Neu Familie").getBeitragsArt());
+    assertEquals(2, anzahlMitglieder());
+  }
+
+  @Test
+  void abbruchDerRueckfrageNenntAlleFehlendenGruppen() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Vollzahler
+        Mustermann;Berta;Jugend
+        Mustermann;Carla;Erwachsene"""),
+        "Beitragsgruppen nicht gefunden: Jugend, Erwachsene");
+
+    assertEquals(0, anzahlMitglieder());
+  }
+
+  @Test
+  void fehlerNachDemAnlegenEntferntDieGruppeWieder() throws Exception
+  {
+    eingabe = BigDecimal.TEN;
+
+    importFehler(csv("""
+        name;vorname;beitragsgruppe;eintritt
+        Mustermann;Anna;Jugend;01.01.2020
+        Mustermann;Berta;Jugend;gestern"""),
+        "Zeile 2: Ungültiges Datumsformat für eintritt: gestern");
+
+    assertEquals(0, anzahlMitglieder());
+    DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
+        .createList(Beitragsgruppe.class);
+    it.addFilter("bezeichnung = ?", "Jugend");
+    assertEquals(0, it.size());
+  }
+
+  @Test
+  void leereBeitragsgruppeFragtNicht() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Jugend
+        Mustermann;Berta; """), "Zeile 2: Beitragsgruppe fehlt");
+
+    assertEquals(0, gruppenDialoge.constructed().size());
+  }
+
+  @Test
+  void sekundaereBeitragsgruppeWirdNichtDoppeltAngelegt() throws Exception
+  {
+    createBeitragsgruppe("Training", ArtBeitragsart.NORMAL);
+    Beitragsgruppe training = getBeitragsgruppe("Training");
+    training.setSekundaer(true);
+    training.store();
+
+    importFehler(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Training"""),
+        "Die Beitragsgruppe Training ist nur als sekundäre Beitragsgruppe vorhanden");
   }
 
   @Test
