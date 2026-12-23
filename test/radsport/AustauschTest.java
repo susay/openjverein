@@ -79,6 +79,10 @@ public class AustauschTest {
     ist("Fachverband;Jahrgang;Geschlecht;Anzahl\r\n9900;1975;m;1\r\n9900;1975;w;2\r\n9900;2001;k;1\r\n1234;1975;m;1\r\n1234;1975;w;2\r\n1234;2001;k;1\r\n",lm.csv(" 1234 "));
     fehler("vierstellige",()->lm.csv("9900")); fehler("vierstellige",()->lm.csv(""));
     mitglied(l,"Ohne","Otto"); mitglied(l,"Firma",""); u(l,"update mitglied set personenart='j' where name='Firma'"); LsbMeldung l2=new LsbMeldung(l,2027); ist(1,l2.juristisch.size()); enthaelt(l2.fehlend,"Ohne, Otto"); fehler("Bei 1 Mitgliedern",()->l2.csv("1234"));
+    u(l,"update mitglied set geburtsdatum='1980-01-01' where name='Ohne'"); ist(5,new LsbMeldung(l,2027).gesamt());
+    u(l,"update mitglied set sterbetag='2026-06-01' where name='Ohne'"); ist(4,new LsbMeldung(l,2027).gesamt()); u(l,"update mitglied set sterbetag=null where name='Ohne'");
+    for(String falschesDatum:new String[]{"1899-12-31","2027-01-02"}){ u(l,"update mitglied set geburtsdatum='"+falschesDatum+"' where name='Ohne'"); enthaelt(new LsbMeldung(l,2027).fehlend,"Geburtsdatum prüfen"); }
+    u(l,"delete from mitglied"); fehler("keine Mitglieder",()->new LsbMeldung(l,2027).csv("1234"));
     // andere Version
     u(ks,"update version set version=999"); fehler("verschiedene Versionen",()->K.oeffneAenderungen(f(d,"a2")));
     ist(true,Files.list(d.resolve("ks")).filter(x->x.toString().contains("sicherung-")).count()==4);
