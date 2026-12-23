@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Date;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.server.AbstractH2Test;
+import de.willuhn.util.ApplicationException;
 import radsport.Lizenz.Feld;
 import radsport.Lizenz.Filter;
 
@@ -80,7 +82,8 @@ class LizenzTest extends AbstractH2Test
     Lizenz.richteEin(2);
 
     assertEquals(2, Lizenz.plaetze());
-    assertEquals(2 * Feld.values().length - 1, zahl("felddefinition"));
+    // Verbandsnummer, aktuelle Lizenz und Verlauf gibt es nur einmal
+    assertEquals(2 * Feld.values().length - 3, zahl("felddefinition"));
   }
 
   // -------------------------------------------------------- Verbandsnummer
@@ -243,6 +246,153 @@ class LizenzTest extends AbstractH2Test
     assertEquals("", lizenzen(CLARA).get(1).getJahr());
   }
 
+  // ---------------------------------------------------------------- Vorjahre
+
+  @Test
+  void vorjahrBleibtBeimJahreswechselErhalten() throws Exception
+  {
+    mitZweiLizenzen();
+    speichere(finde(CLARA), Map.of(Feld.KLASSE, "Elite", Feld.NUMMER, "100",
+        Feld.JAHR, 2026, Feld.PORTAL, true, Feld.VERBANDSNUMMER, "NRW-3"));
+    speichere(lizenzen(CLARA).get(1), Map.of(Feld.JAHR, 2026));
+
+    for (Lizenz l : lizenzen(CLARA))
+    {
+      l.beginneJahr(2027);
+    }
+
+    assertEquals(List.of(2027, 2026), Lizenz.jahre());
+    assertEquals(2, Lizenz.jahr(2027).size());
+    List<Lizenz> alt = Lizenz.jahr(2026);
+    assertEquals(2, alt.size());
+    Lizenz elite = alt.stream().filter(l -> l.getKlasse().equals("Elite"))
+        .findFirst().orElseThrow();
+    assertTrue(elite.istVorjahr());
+    assertEquals("erhalten", elite.getStatus());
+    assertEquals("100", elite.getNummer());
+    assertEquals("Ja", elite.getPortal());
+    assertEquals("Nein", elite.getPapier());
+    assertEquals("NRW-3", elite.getVerbandsnummer());
+    // Die Arbeitsliste zeigt weiter nur den aktuellen Stand
+    assertEquals(2, lizenzen(CLARA).size());
+    assertThrows(ApplicationException.class,
+        () -> elite.speichere(Map.of(Feld.STATUS, "beantragt")));
+  }
+
+  @Test
+  void mehrereVorjahreNeuestesZuerst() throws Exception
+  {
+    Lizenz.richteEin(1);
+    speichere(finde(ANNA), Map.of(Feld.ART, Lizenz.RENNSPORT, Feld.KLASSE,
+        "U23; Bahn | Straße", Feld.JAHR, 2025));
+    finde(ANNA).beginneJahr(2026);
+    // Auch ein von Hand erhöhtes Jahr überschreibt nichts
+    speichere(finde(ANNA), Map.of(Feld.KLASSE, "Elite", Feld.JAHR, 2027));
+
+    assertEquals(List.of(2027, 2026, 2025), Lizenz.jahre());
+    assertEquals("U23, Bahn / Straße", Lizenz.jahr(2025).get(0).getKlasse());
+    assertEquals("Elite", Lizenz.jahr(2027).get(0).getKlasse());
+  }
+
+  @Test
+  void vorjahrBleibtWennDieLizenzEndet() throws Exception
+  {
+    Lizenz.richteEin(1);
+    speichere(finde(ANNA),
+        Map.of(Feld.ART, Lizenz.RENNSPORT, Feld.JAHR, 2026));
+    finde(ANNA).beginneJahr(2027);
+    speichere(finde(ANNA), leer());
+    sql("UPDATE mitglied SET austritt = '2020-12-31' WHERE id = " + ANNA);
+
+    assertEquals(List.of(2026), Lizenz.jahre());
+    assertEquals("Adler, Anna", Lizenz.jahr(2026).get(0).getName());
+  }
+
+  @Test
+  void ohneFeldFuerVorjahreKeinJahreswechsel() throws Exception
+  {
+    // Stand einer Installation mit Version 0.3.1
+    Lizenz.richteEin(1);
+    speichere(finde(ANNA), Map.of(Feld.ART, Lizenz.RENNSPORT, Feld.JAHR,
+        2026, Feld.STATUS, "erhalten"));
+    sql("DELETE FROM felddefinition WHERE name IN "
+        + "('lizenz_verlauf', 'lizenz_aktuell')");
+
+    assertThrows(ApplicationException.class,
+        () -> finde(ANNA).beginneJahr(2027));
+    assertEquals("2026", finde(ANNA).getJahr());
+    assertEquals("erhalten", finde(ANNA).getStatus());
+
+    Lizenz.richteEin(1);
+    finde(ANNA).beginneJahr(2027);
+    assertEquals("erhalten", Lizenz.jahr(2026).get(0).getStatus());
+  }
+
+  @Test
+  void verlaufPasstImmerInsFeld() throws Exception
+  {
+    Lizenz.richteEin(1);
+    speichere(finde(ANNA), Map.of(Feld.ART, Lizenz.RENNSPORT, Feld.KLASSE,
+        "Junioren U19", Feld.NUMMER, "10012345678", Feld.JAHR, 2000));
+    for (int jahr = 2001; jahr <= 2040; jahr++)
+    {
+      finde(ANNA).beginneJahr(jahr);
+    }
+    List<Integer> jahre = Lizenz.jahre();
+    assertTrue(jahre.size() > 10, jahre.toString());
+    assertEquals(2039, jahre.get(1));
+  }
+
+  // ----------------------------------------------------- Lizenz aktuell
+
+  @Test
+  void aktuelleLizenzStehtInEinemFeld() throws Exception
+  {
+    mitZweiLizenzen();
+    speichere(finde(CLARA), Map.of(Feld.KLASSE, "Elite", Feld.JAHR, 2027));
+    assertEquals("Rennsport Elite 2027 (erhalten), "
+        + "Funktion Kommissär (erwartet)", aktuell(CLARA));
+
+    speichere(finde(CLARA), leer());
+    assertEquals("Funktion Kommissär (erwartet)", aktuell(CLARA));
+  }
+
+  @Test
+  void direktGeaenderteFelderWerdenAbgeglichen() throws Exception
+  {
+    Lizenz.richteEin(1);
+    speichere(finde(ANNA), Map.of(Feld.ART, Lizenz.RENNSPORT));
+    sql("UPDATE zusatzfelder SET feld = 'Breitensport' WHERE feld = "
+        + "'Rennsport' AND mitglied = " + ANNA);
+
+    Lizenz.aktualisiereAlle();
+
+    assertEquals("Breitensport", aktuell(ANNA));
+  }
+
+  private static String aktuell(int mitglied) throws Exception
+  {
+    return (String) finde(mitglied).get(Feld.AKTUELL);
+  }
+
+  // ------------------------------------------------------ Suche und Filter
+
+  @Test
+  void sucheNachNameArtUndKlasse() throws Exception
+  {
+    mitZweiLizenzen();
+    speichere(finde(CLARA), Map.of(Feld.KLASSE, "Elite"));
+    Lizenz clara = finde(CLARA);
+
+    assertTrue(clara.passt("", "", ""));
+    assertTrue(clara.passt("claus", "", ""));
+    assertTrue(clara.passt("Clara Cl", "", ""));
+    assertTrue(clara.passt("Clausen, C", Lizenz.RENNSPORT, "Elite"));
+    assertFalse(clara.passt("Adler", "", ""));
+    assertFalse(clara.passt("", Lizenz.FUNKTION, ""));
+    assertFalse(clara.passt("", "", "Masters"));
+  }
+
   // ------------------------------------------------------------- Mitglieder
 
   @Test
@@ -274,7 +424,7 @@ class LizenzTest extends AbstractH2Test
   private static Map<Feld, Object> leer()
   {
     Map<Feld, Object> werte = new HashMap<>();
-    for (Feld f : EnumSet.complementOf(EnumSet.of(Feld.VERBANDSNUMMER)))
+    for (Feld f : EnumSet.range(Feld.ART, Feld.PAPIER))
     {
       werte.put(f, null);
     }

@@ -73,7 +73,7 @@ cd C:\GitHub\radsport-plugin
 .\mvnw.cmd clean package
 ```
 
-Fertige Datei: `C:\GitHub\radsport-plugin\target\openjverein.radsport-0.3.1.zip`
+Fertige Datei: `C:\GitHub\radsport-plugin\target\openjverein.radsport-0.4.0.zip`
 
 Nach einer Änderung am Plugin genügt dieser Schritt.
 
@@ -106,7 +106,7 @@ Links im Menü steht danach der Punkt **Radsport**.
 | `"mvn" wurde nicht als Name eines Cmdlet ... erkannt` | Maven ist nicht installiert. `mvnw.cmd` wie oben verwenden. |
 | `Could not find artifact io.github.openjverein:jverein` | Schritt 1 fehlt oder wurde mit `package` statt `install` ausgeführt. |
 | `release version 17 not supported` oder `No compiler is provided` | Java ist zu alt oder kein JDK. Die Umgebungsvariable `JAVA_HOME` auf ein JDK ab 17 setzen. |
-| Startseite von Jameica zeigt „Plugin-Fehler“ mit `compiled by a more recent version of the Java Runtime` | Das Plugin wurde für ein neueres Java gebaut. Das betraf 0.1.0 bis 0.3.0. Ab 0.3.1 genügt Java 17. |
+| Startseite von Jameica zeigt „Plugin-Fehler“ mit `compiled by a more recent version of the Java Runtime` | Das Plugin wurde für ein neueres Java gebaut. Das betraf 0.1.0 bis 0.3.0. Ab 0.4.0 genügt Java 17. |
 | Tausende offene Änderungen aus `target` | Es sind gebaute Dateien aus dem anderen Branch. Nicht committen. Getrennte Ordner verwenden, siehe oben. |
 
 ## Version ändern

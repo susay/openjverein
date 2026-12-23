@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.TableItem;
 
 import de.jost_net.JVerein.gui.action.MitgliedDetailAction;
@@ -19,10 +20,14 @@ import de.willuhn.jameica.gui.GUI;
 import de.willuhn.jameica.gui.formatter.DateFormatter;
 import de.willuhn.jameica.gui.input.LabelInput;
 import de.willuhn.jameica.gui.input.SelectInput;
+import de.willuhn.jameica.gui.input.TextInput;
 import de.willuhn.jameica.gui.parts.ButtonArea;
 import de.willuhn.jameica.gui.parts.TablePart;
 import de.willuhn.jameica.gui.util.Color;
+import de.willuhn.jameica.gui.util.ColumnLayout;
 import de.willuhn.jameica.gui.util.LabelGroup;
+import de.willuhn.jameica.gui.util.SimpleContainer;
+import de.willuhn.logging.Logger;
 import de.willuhn.util.ApplicationException;
 import radsport.Lizenz.Filter;
 
@@ -32,9 +37,22 @@ public class LizenzenView extends AbstractView
   /** Bleibt beim Wechsel zwischen den Seiten erhalten. */
   private static Filter filter = Filter.ALLE;
 
+  /** Leer heißt alle, auch bei Art und Klasse. */
+  private static String name = "";
+
+  private static String art = "";
+
+  private static String klasse = "";
+
+  /** Null heißt aktueller Stand. */
+  private static Integer jahr;
+
   private final DateFormat datum = new SimpleDateFormat("dd.MM.yyyy");
 
+  /** Alle Lizenzen des gewählten Jahres. */
   private List<Lizenz> alle = List.of();
+
+  private SelectInput klassen;
 
   private TablePart tabelle;
 
@@ -61,15 +79,18 @@ public class LizenzenView extends AbstractView
     }
 
     LabelGroup kopf = new LabelGroup(getParent(), "Übersicht");
-    alle = Lizenz.alle();
+    gleicheMitgliederlisteAb();
+    List<Integer> vorhandeneJahre = Lizenz.jahre();
+    if (!vorhandeneJahre.contains(jahr))
+    {
+      jahr = null;
+    }
+    alle = ladeJahr();
     zahlen = new LabelInput(Lizenz.zusammenfassung(alle));
     kopf.addLabelPair("Stand", zahlen);
-    SelectInput auswahl = new SelectInput(Filter.values(), filter);
-    auswahl.addListener(e -> {
-      filter = (Filter) auswahl.getValue();
-      zeige();
-    });
-    kopf.addLabelPair("Anzeigen", auswahl);
+    ColumnLayout spalten = new ColumnLayout(kopf.getComposite(), 2);
+    zeichneFilter(new SimpleContainer(spalten.getComposite()),
+        new SimpleContainer(spalten.getComposite()), vorhandeneJahre);
 
     tabelle = new TablePart(gefiltert(), x -> bearbeite());
     tabelle.addColumn("Name", "name");
@@ -85,7 +106,8 @@ public class LizenzenView extends AbstractView
     tabelle.addColumn("Bis", "frist", new DateFormatter(datum));
     tabelle.addColumn("Verbandsportal bestellt", "portal");
     tabelle.addColumn("Papierantrag", "papier");
-    tabelle.setRememberColWidths(true);
+    // Leere Tabellen haben zu schmale Spalten, die sollen nicht bleiben
+    tabelle.setRememberColWidths(!alle.isEmpty());
     tabelle.setRememberOrder(true);
     tabelle.setFormatter(LizenzenView::faerbe);
     tabelle.paint(getParent());
@@ -103,6 +125,98 @@ public class LizenzenView extends AbstractView
     b.addButton("Liste speichern (CSV)", Dialoge.aktion(this::speichereListe),
         null, false, "document-save.png");
     b.paint(getParent());
+  }
+
+  private void zeichneFilter(SimpleContainer links, SimpleContainer rechts,
+      List<Integer> vorhandeneJahre) throws RemoteException
+  {
+    TextInput suche = new TextInput(name);
+    suche.setName("Name");
+    links.addInput(suche);
+    // Das Eingabefeld gibt es erst, wenn es gezeichnet ist
+    suche.getControl().addListener(SWT.Modify, e -> {
+      name = suche.getValue() == null ? "" : (String) suche.getValue();
+      zeige();
+    });
+
+    SelectInput auswahl = new SelectInput(Filter.values(), filter);
+    auswahl.addListener(e -> {
+      filter = (Filter) auswahl.getValue();
+      zeige();
+    });
+    links.addLabelPair("Anzeigen", auswahl);
+
+    SelectInput jahre = new SelectInput(vorhandeneJahre, jahr);
+    jahre.setPleaseChoose("Aktueller Stand");
+    jahre.addListener(e -> {
+      jahr = (Integer) jahre.getValue();
+      try
+      {
+        lade();
+        zeigeKlassen();
+      }
+      catch (RemoteException ex)
+      {
+        throw new IllegalStateException(ex);
+      }
+    });
+    links.addLabelPair("Lizenzjahr", jahre);
+
+    klassen = new SelectInput(klassen(), klasse);
+    klassen.setPleaseChoose("Alle");
+    klassen.addListener(e -> {
+      klasse = leer(klassen.getValue());
+      zeige();
+    });
+    SelectInput arten = new SelectInput(Lizenz.ARTEN, art);
+    arten.setPleaseChoose("Alle");
+    arten.addListener(e -> {
+      art = leer(arten.getValue());
+      zeigeKlassen();
+    });
+    rechts.addLabelPair("Lizenzart", arten);
+    rechts.addLabelPair("Klasse / Funktion", klassen);
+  }
+
+  /** Bietet nur Klassen an, die es bei der gewählten Art und dem Jahr gibt. */
+  private void zeigeKlassen()
+  {
+    List<String> liste = klassen();
+    if (!liste.contains(klasse))
+    {
+      klasse = "";
+    }
+    klassen.setList(liste);
+    klassen.setValue(klasse.isEmpty() ? null : klasse);
+    zeige();
+  }
+
+  private static String leer(Object wert)
+  {
+    return wert == null ? "" : wert.toString();
+  }
+
+  private List<String> klassen()
+  {
+    return alle.stream().filter(l -> art.isEmpty() || l.getArt().equals(art))
+        .map(Lizenz::getKlasse).filter(k -> !k.isEmpty()).distinct().sorted()
+        .toList();
+  }
+
+  /**
+   * Ist die Spalte „Lizenz aktuell“ veraltet, wird sie hier erneuert. Darf
+   * dieser Rechner keine Mitglieder ändern, bleibt sie, wie sie ist.
+   */
+  private static void gleicheMitgliederlisteAb() throws RemoteException
+  {
+    try
+    {
+      Lizenz.aktualisiereAlle();
+    }
+    catch (ApplicationException e)
+    {
+      Logger.info("Lizenz aktuell nicht abgeglichen: " + e.getMessage());
+    }
   }
 
   private void zeigeEinrichtung(String text) throws RemoteException
@@ -132,7 +246,7 @@ public class LizenzenView extends AbstractView
 
   private void weitere() throws Exception
   {
-    Lizenz gewaehlt = gewaehlt();
+    Lizenz gewaehlt = aenderbar();
     Lizenz neu = gewaehlt.weitere();
     if (neu == null)
     {
@@ -159,9 +273,14 @@ public class LizenzenView extends AbstractView
     }
   }
 
+  private static List<Lizenz> ladeJahr() throws RemoteException
+  {
+    return jahr == null ? Lizenz.alle() : Lizenz.jahr(jahr);
+  }
+
   private void lade() throws RemoteException
   {
-    alle = Lizenz.alle();
+    alle = ladeJahr();
     zeige();
   }
 
@@ -185,7 +304,8 @@ public class LizenzenView extends AbstractView
 
   private List<Lizenz> gefiltert()
   {
-    return alle.stream().filter(filter::passt).toList();
+    return alle.stream().filter(filter::passt)
+        .filter(l -> l.passt(name, art, klasse)).toList();
   }
 
   private Lizenz gewaehlt() throws ApplicationException
@@ -197,9 +317,20 @@ public class LizenzenView extends AbstractView
     throw new ApplicationException("Bitte zuerst ein Mitglied auswählen.");
   }
 
-  private void bearbeite() throws ApplicationException
+  private Lizenz aenderbar() throws ApplicationException
   {
     Lizenz l = gewaehlt();
+    if (l.istVorjahr())
+    {
+      throw new ApplicationException("Diese Lizenz ist aus einem Vorjahr und "
+          + "lässt sich nur ansehen.");
+    }
+    return l;
+  }
+
+  private void bearbeite() throws ApplicationException
+  {
+    Lizenz l = aenderbar();
     Dialoge.aktion(() -> {
       new LizenzDialog(l, alle, LizenzDialog.KEINE).open();
       lade();
@@ -208,14 +339,14 @@ public class LizenzenView extends AbstractView
 
   private void neuesJahr() throws Exception
   {
-    int jahr = Lizenz.naechstesJahr();
-    List<Lizenz> alt = alle.stream()
-        .filter(l -> l.hatLizenz() && !l.getJahr().equals(String.valueOf(jahr)))
+    int neues = Lizenz.naechstesJahr();
+    List<Lizenz> alt = Lizenz.alle().stream()
+        .filter(l -> l.hatLizenz() && !l.istAbJahr(neues))
         .toList();
     if (alt.isEmpty())
     {
       throw new ApplicationException(
-          "Alle Lizenzen stehen schon auf dem Jahr " + jahr + ".");
+          "Alle Lizenzen stehen schon auf dem Jahr " + neues + ".");
     }
     List<String> namen = new ArrayList<>();
     for (Lizenz l : alt)
@@ -224,18 +355,18 @@ public class LizenzenView extends AbstractView
           + (l.getKlasse().isEmpty() ? "" : " " + l.getKlasse()) + ", bisher "
           + (l.getJahr().isEmpty() ? "ohne Jahr" : l.getJahr()));
     }
-    Dialoge.bestaetige("Neues Lizenzjahr " + jahr,
-        "Diese " + alt.size() + " Lizenzen werden für " + jahr + " auf „"
-            + Lizenz.ERWARTET + "“ gesetzt. Rückfragen, Bestellung und "
-            + "Papierantrag werden geleert. Lizenzart, Klasse und Nummer "
-            + "bleiben. Bitte prüfe danach die Altersklassen, zum Beispiel "
+    Dialoge.bestaetige("Neues Lizenzjahr " + neues,
+        "Diese " + alt.size() + " Lizenzen werden für " + neues + " auf „"
+            + Lizenz.ERWARTET + "“ gesetzt. Lizenzart, Klasse und Nummer "
+            + "bleiben. Der bisherige Stand lässt sich danach über die "
+            + "Auswahl „Lizenzjahr“ ansehen, nur die Rückfragen nicht. Bitte prüfe danach die Altersklassen, zum Beispiel "
             + "beim Wechsel von U23 zu Elite.",
         namen, "Neues Jahr beginnen");
     for (Lizenz l : alt)
     {
-      l.beginneJahr(jahr);
+      l.beginneJahr(neues);
     }
-    lade();
+    GUI.startView(LizenzenView.class, null);
   }
 
   private void speichereListe() throws Exception
@@ -254,8 +385,9 @@ public class LizenzenView extends AbstractView
           l.getPortal(), l.getPapier());
     }
     Files.writeString(Dialoge.datei(true, "Liste speichern",
-        "lizenzen-" + new SimpleDateFormat("yyyy-MM-dd").format(
-            new java.util.Date()),
+        "lizenzen-" + (jahr == null
+            ? new SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date())
+            : jahr),
         ".csv").toPath(), s, StandardCharsets.UTF_8);
     GUI.getStatusBar().setSuccessText("Liste gespeichert");
   }
