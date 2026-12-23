@@ -26,10 +26,9 @@ import de.jost_net.JVerein.rmi.Felddefinition;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.Zusatzfelder;
 import de.jost_net.JVerein.util.JVDateFormatTTMMJJJJ;
-import de.willuhn.datasource.db.AbstractDBObject;
 import de.willuhn.logging.Logger;
 
-public class ZusatzfelderImpl extends AbstractDBObject implements Zusatzfelder
+public class ZusatzfelderImpl extends AbstractSchreibschutzDBObject implements Zusatzfelder
 {
 
   private static final long serialVersionUID = 1L;

@@ -21,9 +21,8 @@ import java.rmi.RemoteException;
 import de.jost_net.JVerein.rmi.Beitragsgruppe;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.SekundaereBeitragsgruppe;
-import de.willuhn.datasource.db.AbstractDBObject;
 
-public class SekundaereBeitragsgruppeImpl extends AbstractDBObject
+public class SekundaereBeitragsgruppeImpl extends AbstractSchreibschutzDBObject
     implements SekundaereBeitragsgruppe
 {
 

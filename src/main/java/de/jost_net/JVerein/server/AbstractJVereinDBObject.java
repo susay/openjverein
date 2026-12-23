@@ -38,7 +38,7 @@ import de.willuhn.util.ApplicationException;
 /**
  * Basis-Code fuer alle DB-Klassen in JVerein.
  */
-public abstract class AbstractJVereinDBObject extends AbstractDBObject
+public abstract class AbstractJVereinDBObject extends AbstractSchreibschutzDBObject
     implements JVereinDBObject
 {
 

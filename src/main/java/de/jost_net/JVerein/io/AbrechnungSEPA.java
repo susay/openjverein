@@ -55,6 +55,7 @@ import de.jost_net.JVerein.keys.Abrechnungsmodi;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.HerkunftSpende;
 import de.jost_net.JVerein.keys.IntervallZusatzzahlung;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
 import de.jost_net.JVerein.keys.Zahlungsweg;
 import de.jost_net.JVerein.rmi.Abrechnungslauf;
@@ -130,6 +131,7 @@ public class AbrechnungSEPA extends SEPASupport
       BackgroundTask task, AbrechnungCallback callback)
       throws ApplicationException
   {
+    Schreibrecht.ZAHLUNGEN.pruefe();
     try
     {
       DBTransaction.starten();

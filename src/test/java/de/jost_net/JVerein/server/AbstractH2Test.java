@@ -25,7 +25,7 @@ import de.willuhn.logging.Logger;
 @ResourceLock("JVerein-H2-DB")
 public abstract class AbstractH2Test extends AbstractJVereinTest
 {
-  private static MockedStatic<Einstellungen> einstellungen;
+  protected static MockedStatic<Einstellungen> einstellungen;
 
   private static Path sqlFile;
 

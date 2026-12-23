@@ -25,10 +25,9 @@ import de.jost_net.JVerein.rmi.Buchungsart;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.QIFImportHead;
 import de.jost_net.JVerein.rmi.QIFImportPos;
-import de.willuhn.datasource.db.AbstractDBObject;
 import de.willuhn.util.ApplicationException;
 
-public class QIFImportPosImpl extends AbstractDBObject implements QIFImportPos
+public class QIFImportPosImpl extends AbstractSchreibschutzDBObject implements QIFImportPos
 {
   private static final long serialVersionUID = -371377436256187302L;
 
