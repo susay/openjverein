@@ -1,6 +1,10 @@
 package de.jost_net.JVerein.io;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.rmi.RemoteException;
@@ -75,6 +79,16 @@ public class MitgliederImport implements Importer
       String fil = file.getName();
       int pos = fil.lastIndexOf('.');
       props.put("fileExtension", fil.substring(pos));
+
+      // Excel schreibt bei "CSV UTF-8" eine unsichtbare Markierung vor die
+      // Kopfzeile, die sonst zum Namen der ersten Spalte gehört
+      String kopf = liesKopfzeile(file, encoding);
+      if (kopf != null && kopf.startsWith("\uFEFF"))
+      {
+        props.put("suppressHeaders", "true");
+        props.put("headerline", kopf.substring(1));
+        props.put("skipLeadingLines", "1");
+      }
 
       Class.forName("org.relique.jdbc.csv.CsvDriver");
       Connection conn = DriverManager.getConnection("jdbc:relique:csv:" + path,
@@ -1364,6 +1378,16 @@ public class MitgliederImport implements Importer
       DBTransaction.rollback();
       monitor.log("Import abgebrochen: " + e.getMessage());
       Logger.error("Fehler", e);
+    }
+  }
+
+  private static String liesKopfzeile(File file, String encoding)
+      throws IOException
+  {
+    try (BufferedReader reader = new BufferedReader(
+        new InputStreamReader(new FileInputStream(file), encoding)))
+    {
+      return reader.readLine();
     }
   }
 

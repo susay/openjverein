@@ -674,6 +674,19 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     assertEquals("Alt", paul.getName());
   }
 
+  // ---- Datei ----
+
+  @Test
+  void utf8MitMarkierungAusExcelWirdGelesen() throws Exception
+  {
+    importieren(csv("\uFEFFname;vorname;beitragsgruppe",
+        "Müßig;Anna;Vollzahler", "Müßig;Max;Vollzahler"));
+
+    assertEquals(2, anzahlMitglieder());
+    assertEquals("Müßig", getMitgliedMitVorname("Anna").getName());
+    verify(monitor, never()).log(anyString());
+  }
+
   // ---- Weitere Einstellungen und Regressionen ----
 
   @Test
