@@ -39,6 +39,7 @@ import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.Variable.AllgemeineMap;
 import de.jost_net.JVerein.Variable.LastschriftMap;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.UeberweisungAusgabe;
 import de.jost_net.JVerein.rmi.Lastschrift;
 import de.jost_net.JVerein.rmi.Mitglied;
@@ -69,6 +70,7 @@ public class Ueberweisung
   public int write(ArrayList<Lastschrift> lastschriften, File file, Date faell,
       UeberweisungAusgabe ausgabe, String verwendungszweck) throws Exception
   {
+    Schreibrecht.ZAHLUNGEN.pruefe();
     switch (ausgabe)
     {
       case SEPA_DATEI:

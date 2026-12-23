@@ -48,6 +48,7 @@ import de.jost_net.JVerein.gui.view.EinstellungenMailView;
 import de.jost_net.JVerein.gui.view.EinstellungenMitgliedAnsichtView;
 import de.jost_net.JVerein.gui.view.EinstellungenRechnungenView;
 import de.jost_net.JVerein.gui.view.EinstellungenReportsView;
+import de.jost_net.JVerein.gui.view.EinstellungenSchreibschutzView;
 import de.jost_net.JVerein.gui.view.EinstellungenSpendenbescheinigungenView;
 import de.jost_net.JVerein.gui.view.EinstellungenStatistikView;
 import de.jost_net.JVerein.gui.view.EinstellungenVerzeichnisView;
@@ -309,6 +310,10 @@ public class JVereinNavigation implements Extension
       administrationEinstellungen.addChild(new JVereinNavigationItem(
           administrationEinstellungen, "Anzeige",
           new StartViewAction(EinstellungenAnzeigeView.class), "wrench.png"));
+      administrationEinstellungen.addChild(new JVereinNavigationItem(
+          administrationEinstellungen, "Schreibschutz",
+          new StartViewAction(EinstellungenSchreibschutzView.class),
+          "wrench.png"));
       administrationEinstellungen.addChild(new JVereinNavigationItem(
           administrationEinstellungen, "Mitglieder Ansicht",
           new StartViewAction(EinstellungenMitgliedAnsichtView.class),

@@ -21,6 +21,7 @@ import java.rmi.RemoteException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
@@ -73,6 +74,7 @@ import de.jost_net.JVerein.gui.view.WiedervorlageDetailView;
 import de.jost_net.JVerein.gui.view.ZusatzbetragDetailView;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Datentyp;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.jost_net.JVerein.keys.Staat;
 import de.jost_net.JVerein.keys.VorlageTyp;
@@ -2087,10 +2089,15 @@ public class MitgliedControl extends VorZurueckControl implements Savable
       m.setLetzteAenderung();
       m.store();
 
+      // Foto, Eigenschaften und Zusatzfelder werden auch unverändert
+      // geschrieben. Bei Schreibschutz nur, wenn wirklich etwas geändert wurde.
+      boolean darfMitglieder = Schreibrecht.MITGLIEDER.isErlaubt();
+
       boolean ist_mitglied = m.getMitgliedstyp().getID()
           .equals(Mitgliedstyp.MITGLIED);
       if ((Boolean) Einstellungen.getEinstellung(Property.MITGLIEDFOTO)
-          && ist_mitglied)
+          && ist_mitglied
+          && (darfMitglieder || (foto != null && foto.hasChanged())))
       {
         Mitgliedfoto f = null;
         DBIterator<Mitgliedfoto> it = Einstellungen.getDBService()
@@ -2118,7 +2125,8 @@ public class MitgliedControl extends VorZurueckControl implements Savable
           f.store();
         }
       }
-      if (eigenschaftenTree != null)
+      if (eigenschaftenTree != null && (darfMitglieder
+          || !createEigenschaftenHash().equals(eigenschaftenHash)))
       {
         ArrayList<?> rootNodes = (ArrayList<?>) eigenschaftenTree.getItems(); // liefert
                                                                               // nur
@@ -2151,6 +2159,11 @@ public class MitgliedControl extends VorZurueckControl implements Savable
       {
         for (Input ti : zusatzfelder)
         {
+          if (!darfMitglieder
+              && Objects.equals(ti.getValue(), ti.getData("old")))
+          {
+            continue;
+          }
           // Felddefinition ermitteln
           DBIterator<Felddefinition> it0 = Einstellungen.getDBService()
               .createList(Felddefinition.class);

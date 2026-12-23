@@ -59,6 +59,7 @@ import de.jost_net.JVerein.keys.Abrechnungsmodi;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.HerkunftSpende;
 import de.jost_net.JVerein.keys.IntervallZusatzzahlung;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.VorlageTyp;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
 import de.jost_net.JVerein.keys.Zahlungsweg;
@@ -119,6 +120,7 @@ public class AbrechnungSEPA extends SEPASupport
 
   public AbrechnungSEPA(AbrechnungSEPAParam param) throws ApplicationException
   {
+    Schreibrecht.ZAHLUNGEN.pruefe();
     settings = new Settings(this.getClass());
     settings.setStoreWhenRead(true);
 

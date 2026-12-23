@@ -41,6 +41,7 @@ import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.Abrechnungsausgabe;
 import de.jost_net.JVerein.keys.Abrechnungsmodi;
 import de.jost_net.JVerein.keys.HerkunftSpende;
+import de.jost_net.JVerein.keys.Schreibrecht;
 import de.jost_net.JVerein.keys.SplitbuchungTyp;
 import de.jost_net.JVerein.keys.UeberweisungAusgabe;
 import de.jost_net.JVerein.keys.VorlageTyp;
@@ -98,6 +99,7 @@ public class Gutschrift extends SEPASupport
   public Gutschrift(GutschriftControl gcontrol, AbrechnungSEPAParam params)
       throws Exception
   {
+    Schreibrecht.ZAHLUNGEN.pruefe();
     settings = new Settings(this.getClass());
     settings.setStoreWhenRead(true);
     service = Einstellungen.getDBService();

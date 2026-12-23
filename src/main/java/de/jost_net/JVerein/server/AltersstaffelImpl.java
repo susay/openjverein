@@ -4,9 +4,8 @@ import java.rmi.RemoteException;
 
 import de.jost_net.JVerein.rmi.Altersstaffel;
 import de.jost_net.JVerein.rmi.Beitragsgruppe;
-import de.willuhn.datasource.db.AbstractDBObject;
 
-public class AltersstaffelImpl extends AbstractDBObject implements Altersstaffel
+public class AltersstaffelImpl extends AbstractSchreibschutzDBObject implements Altersstaffel
 {
 
   private static final long serialVersionUID = 1L;

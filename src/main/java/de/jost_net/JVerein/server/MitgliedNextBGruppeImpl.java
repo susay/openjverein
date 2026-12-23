@@ -23,7 +23,6 @@ import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.rmi.Beitragsgruppe;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.MitgliedNextBGruppe;
-import de.willuhn.datasource.db.AbstractDBObject;
 import de.willuhn.datasource.rmi.ObjectNotFoundException;
 import de.willuhn.logging.Logger;
 import de.willuhn.util.ApplicationException;
@@ -31,7 +30,7 @@ import de.willuhn.util.ApplicationException;
 /**
  * @author Rolf Mamat
  */
-public class MitgliedNextBGruppeImpl extends AbstractDBObject
+public class MitgliedNextBGruppeImpl extends AbstractSchreibschutzDBObject
     implements MitgliedNextBGruppe
 {
   private static final long serialVersionUID = -3249102287706112933L;

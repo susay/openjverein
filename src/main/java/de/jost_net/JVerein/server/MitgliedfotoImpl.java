@@ -20,9 +20,8 @@ import java.rmi.RemoteException;
 
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.Mitgliedfoto;
-import de.willuhn.datasource.db.AbstractDBObject;
 
-public class MitgliedfotoImpl extends AbstractDBObject implements Mitgliedfoto
+public class MitgliedfotoImpl extends AbstractSchreibschutzDBObject implements Mitgliedfoto
 {
 
   private static final long serialVersionUID = 1603994510932244220L;
