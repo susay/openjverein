@@ -22,10 +22,17 @@ public class EncodingErkennung
    */
   public static String erkenne(File file) throws IOException
   {
+    byte[] inhalt = Files.readAllBytes(file.toPath());
+    // "Unicode Text" aus Excel, erkennbar an der Markierung am Anfang
+    if (inhalt.length >= 2 && (inhalt[0] == (byte) 0xFF
+        && inhalt[1] == (byte) 0xFE
+        || inhalt[0] == (byte) 0xFE && inhalt[1] == (byte) 0xFF))
+    {
+      return StandardCharsets.UTF_16.name();
+    }
     try
     {
-      StandardCharsets.UTF_8.newDecoder()
-          .decode(ByteBuffer.wrap(Files.readAllBytes(file.toPath())));
+      StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(inhalt));
       return StandardCharsets.UTF_8.name();
     }
     catch (CharacterCodingException e)
