@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin xmlns="http://www.willuhn.de/schema/jameica-plugin"
+        name="openjverein.radsport" version="0.2.0" class="radsport.Plugin">
+  <description>Radsport: Lizenzübersicht, LSB-Meldung und verschlüsselter Datenaustausch für OpenJVerein</description>
+  <license>GPL 3</license>
+  <requires jameica="2.12+">
+    <import plugin="jverein" version="4.3+"/>
+  </requires>
+  <navigation>
+    <item id="radsport.main" name="Radsport" icon-close="folder.png" icon-open="folder-open.png" expanded="true">
+      <item id="radsport.lizenzen" name="Lizenzen" icon-close="text-x-generic.png" icon-open="text-x-generic.png" action="radsport.LizenzenAction"/>
+      <item id="radsport.lsb" name="LSB-Meldung" icon-close="document-properties.png" icon-open="document-properties.png" action="radsport.LsbAction"/>
+      <item id="radsport.austausch" name="Datenaustausch" icon-close="document-save.png" icon-open="document-save.png" action="radsport.AustauschAction"/>
+    </item>
+  </navigation>
+</plugin>
