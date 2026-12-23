@@ -162,7 +162,7 @@ class AustauschCsvTest extends AbstractH2Test
   {
     ApplicationException e = assertThrows(ApplicationException.class,
         () -> csv("id;ort\n" + max.getID() + ";Neustadt\n999;Irgendwo\n"));
-    assertTrue(e.getMessage().contains("nicht vorhanden"), e.getMessage());
+    assertTrue(e.getMessage().contains("Zeile 3, Spalte id (A), Wert \"999\""), e.getMessage());
     assertEquals("Altstadt", lade(max.getID()).getOrt());
   }
 

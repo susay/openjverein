@@ -30,6 +30,7 @@ import de.jost_net.JVerein.gui.input.EncodingInput;
 import de.jost_net.JVerein.gui.parts.HelpButton;
 import de.jost_net.JVerein.io.IOFormat;
 import de.jost_net.JVerein.io.IORegistry;
+import de.jost_net.JVerein.io.ImportPruefungException;
 import de.jost_net.JVerein.io.Importer;
 import de.jost_net.JVerein.util.EncodingErkennung;
 import de.willuhn.datasource.GenericObject;
@@ -251,6 +252,12 @@ public class ImportDialog extends AbstractDialog<Object>
             GUI.getStatusBar()
                 .setSuccessText(String.format("Daten importiert aus %s", s));
           }
+          catch (ImportPruefungException pe)
+          {
+            GUI.getStatusBar().setErrorText(pe.getMessage());
+            zeigeMeldungen(pe);
+            throw pe;
+          }
           catch (ApplicationException ae)
           {
             GUI.getStatusBar().setErrorText(ae.getMessage());
@@ -342,6 +349,23 @@ public class ImportDialog extends AbstractDialog<Object>
       };
 
       Application.getController().start(t);
+    }
+  }
+
+  /** Zeigt alle Fehler der Datei, die Statuszeile nennt nur den ersten. */
+  private static void zeigeMeldungen(ImportPruefungException pe)
+  {
+    try
+    {
+      new ImportMeldungenDialog(pe.getMeldungen()).open();
+    }
+    catch (OperationCanceledException e)
+    {
+      // Mit Escape geschlossen
+    }
+    catch (Exception e)
+    {
+      Logger.error("Fehler beim Anzeigen der Meldungen", e);
     }
   }
 

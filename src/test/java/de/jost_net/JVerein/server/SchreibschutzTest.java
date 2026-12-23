@@ -238,8 +238,8 @@ class SchreibschutzTest extends AbstractH2Test
       gf();
       String meldung = assertThrows(ApplicationException.class,
           () -> importiere(
-              "name;vorname;beitragsgruppe;eintritt;geburtsdatum\n"
-                  + "Neu;Nora;Jugend;01.01.2020;01.01.2010\n")).getMessage();
+              "name;vorname;beitragsgruppe;eintritt;geburtsdatum;zahlungsweg\n"
+                  + "Neu;Nora;Jugend;01.01.2020;01.01.2010;2\n")).getMessage();
       assertTrue(meldung.contains("nicht gefunden: Jugend"), meldung);
       assertTrue(meldung.contains("legt der Import keine"), meldung);
 
