@@ -1,0 +1,17 @@
+# Ergebnisse des Builds
+/target/
+/out/
+/outt/
+/outi/
+/dist/
+/releases/
+
+# Entwicklungsumgebungen
+/bin/
+/.idea/
+/.vscode/
+/.settings/
+/.classpath
+/.project
+*.iml
+.DS_Store

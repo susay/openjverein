@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugin xmlns="http://www.willuhn.de/schema/jameica-plugin"
-        name="openjverein.radsport" version="0.3.0" class="radsport.Plugin">
+        name="openjverein.radsport" version="${project.version}" class="radsport.Plugin">
   <description>Radsport: Lizenzübersicht, LSB-Meldung und verschlüsselter Datenaustausch für OpenJVerein</description>
   <license>GPL 3</license>
   <requires jameica="2.12+">
