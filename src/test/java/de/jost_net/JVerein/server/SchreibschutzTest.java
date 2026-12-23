@@ -3,18 +3,24 @@ package de.jost_net.JVerein.server;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 
+import java.io.File;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
 
 import org.junit.jupiter.api.*;
+import org.mockito.MockedConstruction;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
+import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
 import de.jost_net.JVerein.io.AbrechnungSEPA;
+import de.jost_net.JVerein.io.MitgliederImport;
 import de.jost_net.JVerein.keys.*;
 import de.jost_net.JVerein.rmi.*;
 import de.jost_net.JVerein.util.SteuerUtil;
@@ -212,5 +218,34 @@ class SchreibschutzTest extends AbstractH2Test
       }
     }
     assertEquals("VersionImpl ohne Schutz; ", fehlt.toString());
+  }
+
+  private void importiere(String csv) throws Exception
+  {
+    File f = File.createTempFile("schreibschutz", ".csv");
+    f.deleteOnExit();
+    Files.writeString(f.toPath(), csv);
+    new MitgliederImport().doImport(null, null, f, "UTF-8",
+        mock(ProgressMonitor.class));
+  }
+
+  @Test
+  void importLegtOhneRechtKeineBeitragsgruppeAn() throws Exception
+  {
+    try (MockedConstruction<BeitragsgruppenAnlegenDialog> dialog = mockConstruction(
+        BeitragsgruppenAnlegenDialog.class))
+    {
+      gf();
+      String meldung = assertThrows(ApplicationException.class,
+          () -> importiere(
+              "name;vorname;beitragsgruppe;eintritt;geburtsdatum\n"
+                  + "Neu;Nora;Jugend;01.01.2020;01.01.2010\n")).getMessage();
+      assertTrue(meldung.contains("nicht gefunden: Jugend"), meldung);
+      assertTrue(meldung.contains("legt der Import keine"), meldung);
+
+      assertEquals(0, dialog.constructed().size());
+      assertEquals(1, Einstellungen.getDBService()
+          .createList(Beitragsgruppe.class).size());
+    }
   }
 }

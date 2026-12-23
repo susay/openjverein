@@ -1,7 +1,6 @@
 package de.jost_net.JVerein.io;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.*;
 
 import java.io.File;
@@ -23,6 +22,7 @@ import de.jost_net.JVerein.rmi.*;
 import de.jost_net.JVerein.server.AbstractH2Test;
 import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.jameica.gui.dialogs.YesNoDialog;
+import de.willuhn.util.ApplicationException;
 import de.willuhn.util.ProgressMonitor;
 
 /** Austausch GF -> Kassierer mit erfundenen Daten */
@@ -160,8 +160,9 @@ class AustauschCsvTest extends AbstractH2Test
   @Test
   void unbekannteIdBrichtAllesAb() throws Exception
   {
-    csv("id;ort\n" + max.getID() + ";Neustadt\n999;Irgendwo\n");
-    verify(monitor).log(contains("nicht vorhanden"));
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> csv("id;ort\n" + max.getID() + ";Neustadt\n999;Irgendwo\n"));
+    assertTrue(e.getMessage().contains("nicht vorhanden"), e.getMessage());
     assertEquals("Altstadt", lade(max.getID()).getOrt());
   }
 
@@ -173,7 +174,7 @@ class AustauschCsvTest extends AbstractH2Test
     new AuswertungMitgliedCSV().go(new ArrayList<>(List.of(max)), f);
     String kopf = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8).get(0);
     System.err.println("KOPF " + kopf.substring(0, 200));
-    new MitgliederImport().doImport(null, null, f, "UTF-8", monitor);
-    verify(monitor).log(contains("Import abgebrochen"));
+    assertThrows(ApplicationException.class, () -> new MitgliederImport()
+        .doImport(null, null, f, "UTF-8", monitor));
   }
 }

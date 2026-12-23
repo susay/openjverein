@@ -33,6 +33,7 @@ import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.jost_net.JVerein.keys.Staat;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
@@ -1474,6 +1475,14 @@ public class MitgliederImport implements Importer
     }
     String meldung = "Beitragsgruppen nicht gefunden: "
         + String.join(", ", namen);
+    // Vor der Rückfrage prüfen, damit niemand umsonst Beiträge eingibt
+    if (Schreibschutz.aktuell() != Schreibschutz.ALLES_ERLAUBT)
+    {
+      throw new ApplicationException(meldung + ". Mit dem Schreibschutz \""
+          + Schreibschutz.aktuell() + "\" legt der Import keine "
+          + "Beitragsgruppen an. Bitte auf einem Rechner ohne Schreibschutz "
+          + "anlegen.");
+    }
     boolean anlegen;
     try
     {
