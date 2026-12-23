@@ -7,7 +7,7 @@ import static org.mockito.Mockito.mock;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.util.Date;
-import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Set;
 
 import org.junit.jupiter.api.*;
@@ -25,7 +25,7 @@ import de.willuhn.util.ProgressMonitor;
 
 class SchreibschutzTest extends AbstractH2Test
 {
-  private Set<Schreibrecht> gesperrt = EnumSet.noneOf(Schreibrecht.class);
+  private Schreibschutz stufe = Schreibschutz.ALLES_ERLAUBT;
   private Mitglied m;
   private Beitragsgruppe bg;
   private Konto k;
@@ -63,10 +63,9 @@ class SchreibschutzTest extends AbstractH2Test
   @BeforeEach
   void setUp() throws Exception
   {
-    for (Schreibrecht r : Schreibrecht.values())
-      einstellungen.when(() -> Einstellungen.getSettingBoolean(
-          eq("schreibschutz." + r.name().toLowerCase()), anyBoolean()))
-          .thenAnswer(i -> gesperrt.contains(r));
+    einstellungen.when(
+        () -> Einstellungen.getSettingInt(eq("schreibschutz"), anyInt()))
+        .thenAnswer(i -> stufe.ordinal());
     Einstellungen.setEinstellung(Property.SEPAMANDATIDSOURCE, SepaMandatIdSource.DBID);
     bg = neu(Beitragsgruppe.class);
     bg.setBezeichnung("Erwachsene");
@@ -86,7 +85,7 @@ class SchreibschutzTest extends AbstractH2Test
 
   private void gf()
   {
-    gesperrt = EnumSet.complementOf(EnumSet.of(Schreibrecht.MITGLIEDER));
+    stufe = Schreibschutz.OHNE_BANK;
   }
 
   private void blockiert(org.junit.jupiter.api.function.Executable e)
@@ -159,21 +158,39 @@ class SchreibschutzTest extends AbstractH2Test
   }
 
   @Test
-  void kassiererAendertIbanAberNichtAdresse() throws Exception
+  void gfPflegtZusatzdatenAberKeineEinstellungen() throws Exception
   {
-    gesperrt = EnumSet.of(Schreibrecht.MITGLIEDER);
-    m.setIban("DE02120300000000202051");
-    m.store();
-    buchung().store();
-    m.setOrt("Neustadt");
-    blockiert(m::store);
-    blockiert(() -> mitglied("Nora").store());
+    Wiedervorlage w = neu(Wiedervorlage.class);
+    w.setMitglied(Integer.parseInt(m.getID()));
+    w.setDatum(new Date());
+    w.setVermerk("Anrufen");
+    gf();
+    w.store();
+    w.delete();
+    assertThrows(Exception.class, () -> Einstellungen.setEinstellung(Property.NAME, "x"));
+  }
+
+  @Test
+  void uebernimmtFruehereEinstellung() throws Exception
+  {
+    Set<String> gesperrt = new HashSet<>();
+    einstellungen.when(
+        () -> Einstellungen.getSettingInt(eq("schreibschutz"), anyInt()))
+        .thenReturn(-1);
+    einstellungen.when(
+        () -> Einstellungen.getSettingBoolean(startsWith("schreibschutz."), anyBoolean()))
+        .thenAnswer(i -> gesperrt.contains(i.getArgument(0)));
+    assertEquals(Schreibschutz.ALLES_ERLAUBT, Schreibschutz.aktuell());
+    gesperrt.add("schreibschutz.zahlungen");
+    assertEquals(Schreibschutz.OHNE_BANK, Schreibschutz.aktuell());
+    gesperrt.add("schreibschutz.mitglieder");
+    assertEquals(Schreibschutz.NUR_LESEN, Schreibschutz.aktuell());
   }
 
   @Test
   void nurLesen() throws Exception
   {
-    gesperrt = EnumSet.allOf(Schreibrecht.class);
+    stufe = Schreibschutz.NUR_LESEN;
     m.store(); // unveraendert ist kein Schreiben
     m.setOrt("x");
     blockiert(m::store);
@@ -182,7 +199,7 @@ class SchreibschutzTest extends AbstractH2Test
   }
 
   @Test
-  void jedeTabelleIstZugeordnet() throws Exception
+  void jedeTabelleIstGeschuetzt() throws Exception
   {
     StringBuilder fehlt = new StringBuilder();
     for (Class<?> c : Application.getClassLoader().getClassFinder().findImplementors(DBObject.class))
@@ -192,15 +209,7 @@ class SchreibschutzTest extends AbstractH2Test
       if (!AbstractSchreibschutzDBObject.class.isAssignableFrom(c))
       {
         fehlt.append(c.getSimpleName()).append(" ohne Schutz; ");
-        continue;
       }
-      Object o = c.getConstructor().newInstance();
-      java.lang.reflect.Method g = null;
-      for (Class<?> x = c; g == null; x = x.getSuperclass())
-        try { g = x.getDeclaredMethod("getTableName"); } catch (NoSuchMethodException e) { }
-      g.setAccessible(true);
-      String t = (String) g.invoke(o);
-      if (!AbstractSchreibschutzDBObject.isZugeordnet(t)) fehlt.append(t).append(" nicht zugeordnet; ");
     }
     assertEquals("VersionImpl ohne Schutz; ", fehlt.toString());
   }

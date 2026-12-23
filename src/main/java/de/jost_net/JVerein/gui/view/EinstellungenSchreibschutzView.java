@@ -13,19 +13,16 @@
  **********************************************************************/
 package de.jost_net.JVerein.gui.view;
 
-import java.util.EnumMap;
-import java.util.Map;
-
 import de.jost_net.JVerein.gui.parts.ButtonAreaRtoL;
 import de.jost_net.JVerein.gui.parts.SaveButton;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.willuhn.jameica.gui.AbstractView;
 import de.willuhn.jameica.gui.GUI;
-import de.willuhn.jameica.gui.input.CheckboxInput;
+import de.willuhn.jameica.gui.input.SelectInput;
 import de.willuhn.jameica.gui.util.LabelGroup;
 
 /**
- * Schreibrechte dieser Installation. Wird lokal gespeichert, nicht in der
+ * Schreibschutz dieser Installation. Wird lokal gespeichert, nicht in der
  * Datenbank.
  */
 public class EinstellungenSchreibschutzView extends AbstractView
@@ -36,25 +33,20 @@ public class EinstellungenSchreibschutzView extends AbstractView
   {
     GUI.getView().setTitle("Einstellungen Schreibschutz");
 
-    LabelGroup group = new LabelGroup(getParent(),
-        "Diese Installation darf ändern");
-    Map<Schreibrecht, CheckboxInput> inputs = new EnumMap<>(Schreibrecht.class);
-    for (Schreibrecht recht : Schreibrecht.values())
+    LabelGroup group = new LabelGroup(getParent(), "Schreibschutz");
+    SelectInput stufe = new SelectInput(Schreibschutz.values(),
+        Schreibschutz.aktuell());
+    group.addLabelPair("Auf diesem Rechner", stufe);
+    for (Schreibschutz s : Schreibschutz.values())
     {
-      CheckboxInput input = new CheckboxInput(recht.isErlaubt());
-      inputs.put(recht, input);
-      group.addLabelPair(recht.getText(), input);
+      group.addText(s + ": " + s.getBeschreibung(), true);
     }
-    group.addText("Gilt nur für diese Installation, nicht für andere Rechner "
-        + "mit derselben Datenbank. Wer Mitgliederdaten ändern darf, kann beim "
-        + "Anlegen neuer Mitglieder auch Bankverbindung und Beiträge "
-        + "eintragen. Das ist ein Schutz vor versehentlichen Änderungen, kein "
-        + "Zugriffsschutz.", true);
+    group.addText("Der Schutz verhindert Versehen. Wer am Rechner sitzt, kann "
+        + "ihn hier ausschalten.", true);
 
     ButtonAreaRtoL buttons = new ButtonAreaRtoL();
     buttons.addButton(new SaveButton(context -> {
-      inputs.forEach(
-          (recht, input) -> recht.setErlaubt((Boolean) input.getValue()));
+      ((Schreibschutz) stufe.getValue()).speichere();
       GUI.getStatusBar().setSuccessText("Einstellungen gespeichert");
     }));
     buttons.paint(getParent());

@@ -14,57 +14,36 @@
 package de.jost_net.JVerein.server;
 
 import java.rmi.RemoteException;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.willuhn.datasource.db.AbstractDBObject;
 import de.willuhn.util.ApplicationException;
 
 /**
  * Basis aller DB-Klassen. Prüft vor jedem Schreiben zentral, ob diese
- * Installation den Bereich ändern darf, siehe {@link Schreibrecht}.
+ * Installation das ändern darf, siehe {@link Schreibschutz}.
  */
 public abstract class AbstractSchreibschutzDBObject extends AbstractDBObject
 {
   private static final long serialVersionUID = 1L;
 
   /**
-   * Schreibrechte je Tabelle. Es genügt eines der genannten Rechte.
+   * Tabellen, die auch bei {@link Schreibschutz#OHNE_BANK} änderbar sind. Neue
+   * Tabellen sind damit erst einmal gesperrt.
    */
-  private static final Map<String, Set<Schreibrecht>> RECHTE = new HashMap<>();
-
-  static
-  {
-    erlaube(Set.of(Schreibrecht.MITGLIEDER), "mitglied", "mitgliedfoto",
-        "zusatzfelder", "eigenschaften", "wiedervorlage", "lehrgang",
-        "arbeitseinsatz", "belegmitglied");
-    erlaube(Set.of(Schreibrecht.BEITRAGSDATEN), "sekundaerebeitragsgruppe",
-        "mitgliednextbgruppe", "zusatzbetrag", "zusatzbetragvorlage",
-        "beitragsgruppe", "altersstaffel");
-    erlaube(Set.of(Schreibrecht.BUCHHALTUNG), "buchung", "konto",
-        "anfangsbestand", "buchungsart", "buchungsklasse", "steuer", "projekt",
-        "sollbuchung", "sollbuchungposition", "rechnung", "abrechnungslauf",
-        "lastschrift", "zusatzbetragabrechnungslauf", "jahresabschluss",
-        "wirtschaftsplan", "wirtschaftsplanitem", "spendenbescheinigung",
-        "belegbuchung", "belegkonto", "qifimporthead", "qifimportpos");
-    erlaube(Set.of(Schreibrecht.EINSTELLUNGEN), "einstellungneu",
-        "felddefinition", "eigenschaft", "eigenschaftgruppe", "lesefeld",
-        "formular", "formularfeld", "vorlage", "mailvorlage", "lehrgangsart",
-        "adresstyp", "beleggruppe");
-    // Werden sowohl für Mitglieder als auch für die Buchhaltung gebraucht
-    erlaube(Set.of(Schreibrecht.MITGLIEDER, Schreibrecht.BUCHHALTUNG), "beleg",
-        "mail", "mailempfaenger", "mailanhang", "suchprofil");
-  }
+  private static final Set<String> OHNE_BANK = Set.of("mitglied",
+      "mitgliedfoto", "zusatzfelder", "eigenschaften", "wiedervorlage",
+      "lehrgang", "arbeitseinsatz", "beleg", "belegmitglied", "mail",
+      "mailempfaenger", "mailanhang", "suchprofil");
 
   /**
    * Felder des Mitglieds, die zur Bankverbindung und zum Beitrag gehören.
@@ -83,14 +62,6 @@ public abstract class AbstractSchreibschutzDBObject extends AbstractDBObject
   protected AbstractSchreibschutzDBObject() throws RemoteException
   {
     super();
-  }
-
-  private static void erlaube(Set<Schreibrecht> rechte, String... tabellen)
-  {
-    for (String tabelle : tabellen)
-    {
-      RECHTE.put(tabelle, rechte);
-    }
   }
 
   @Override
@@ -128,89 +99,68 @@ public abstract class AbstractSchreibschutzDBObject extends AbstractDBObject
   private void pruefeInsert() throws RemoteException, ApplicationException
   {
     // Zu einem neuen Mitglied gehören auch die sekundären Beitragsgruppen
-    if ("sekundaerebeitragsgruppe".equals(getTableName())
-        && Schreibrecht.MITGLIEDER.isErlaubt()
-        && NEUE_MITGLIEDER.contains(String.valueOf(getMitgliedId())))
+    if (!"sekundaerebeitragsgruppe".equals(getTableName())
+        || Schreibschutz.aktuell() != Schreibschutz.OHNE_BANK
+        || !NEUE_MITGLIEDER.contains(String.valueOf(getMitgliedId())))
     {
-      return;
+      pruefeTabelle();
     }
-    pruefeTabelle();
   }
 
   private void pruefeDelete() throws RemoteException, ApplicationException
   {
-    pruefeTabelle();
     // Mit dem Mitglied verschwinden auch Bankverbindung und Beitragsdaten
     if ("mitglied".equals(getTableName()))
     {
-      Schreibrecht.BEITRAGSDATEN.pruefe();
+      Schreibschutz.pruefe();
     }
+    pruefeTabelle();
   }
 
   private void pruefeUpdate() throws RemoteException, ApplicationException
   {
-    if (Schreibrecht.isAllesErlaubt())
+    Schreibschutz schutz = Schreibschutz.aktuell();
+    if (schutz == Schreibschutz.ALLES_ERLAUBT)
     {
       return;
     }
-    List<String> geaendert = getGeaenderteFelder();
+    Set<String> geaendert = getGeaenderteFelder();
+    geaendert.remove("letzteaenderung");
+    if (!isMandatIdEditierbar())
+    {
+      geaendert.remove("mandatid");
+    }
     if (geaendert.isEmpty())
     {
       return;
     }
-    if (!"mitglied".equals(getTableName()))
+    pruefeTabelle();
+    if ("mitglied".equals(getTableName())
+        && !Collections.disjoint(geaendert, BEITRAGSFELDER))
     {
-      pruefeTabelle();
-      return;
-    }
-    for (String feld : geaendert)
-    {
-      if ("letzteaenderung".equals(feld))
-      {
-        continue;
-      }
-      if (!BEITRAGSFELDER.contains(feld))
-      {
-        Schreibrecht.MITGLIEDER.pruefe();
-      }
-      else if (!"mandatid".equals(feld) || isMandatIdEditierbar())
-      {
-        Schreibrecht.BEITRAGSDATEN.pruefe();
-      }
+      throw schutz.gesperrt();
     }
   }
 
   private void pruefeTabelle() throws RemoteException, ApplicationException
   {
-    // Die Zähler werden beim Speichern von Belegen und Rechnungen hochgezählt
-    if ("einstellungneu".equals(getTableName()))
+    Schreibschutz schutz = Schreibschutz.aktuell();
+    if (schutz == Schreibschutz.ALLES_ERLAUBT
+        || (schutz == Schreibschutz.OHNE_BANK
+            && (OHNE_BANK.contains(getTableName()) || isBelegZaehler())))
     {
-      String name = String.valueOf(getAttribute("name"));
-      if (name.startsWith("beleg_zaehler")
-          || name.equals(Property.RECHNUNG_ZAHLER.getKey()))
-      {
-        return;
-      }
+      return;
     }
-    Set<Schreibrecht> rechte = getRechte(getTableName());
-    if (rechte.stream().noneMatch(Schreibrecht::isErlaubt))
-    {
-      rechte.iterator().next().pruefe();
-    }
+    throw schutz.gesperrt();
   }
 
   /**
-   * Unbekannte Tabellen gehören zur Buchhaltung, damit neue Tabellen nicht
-   * ungeschützt sind.
+   * Der Zähler wird beim Speichern von Belegen hochgezählt.
    */
-  static Set<Schreibrecht> getRechte(String tabelle)
+  private boolean isBelegZaehler() throws RemoteException
   {
-    return RECHTE.getOrDefault(tabelle, Set.of(Schreibrecht.BUCHHALTUNG));
-  }
-
-  static boolean isZugeordnet(String tabelle)
-  {
-    return RECHTE.containsKey(tabelle);
+    return "einstellungneu".equals(getTableName())
+        && String.valueOf(getAttribute("name")).startsWith("beleg_zaehler");
   }
 
   private Object getMitgliedId() throws RemoteException
@@ -235,9 +185,9 @@ public abstract class AbstractSchreibschutzDBObject extends AbstractDBObject
    * Masken schreiben alle Felder zurück, auch die unveränderten. Dabei wird aus
    * einem leeren Feld (null) ein leerer Text. Das ist keine Änderung.
    */
-  private List<String> getGeaenderteFelder() throws RemoteException
+  private Set<String> getGeaenderteFelder() throws RemoteException
   {
-    List<String> felder = new ArrayList<>();
+    Set<String> felder = new HashSet<>();
     AbstractDBObject alt = null;
     for (String feld : getAttributeNames())
     {
