@@ -15,6 +15,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.mail.internet.AddressException;
 
@@ -23,6 +24,8 @@ import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog.NeueGruppe;
 import de.jost_net.JVerein.gui.dialogs.ImportMeldungenDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog.Auswahl;
 import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
@@ -78,6 +81,11 @@ public class MitgliederImport implements Importer
         Integer intId = null;
         while (results.next())
         {
+          if (results.istIdErgaenzt())
+          {
+            // Danach wurde schon bei der Prüfung der Datei gefragt
+            continue;
+          }
           id = results.getString("id");
           if (id != null && !id.isBlank())
           {
@@ -1380,25 +1388,57 @@ public class MitgliederImport implements Importer
     String text = CsvTabelle.lies(file, encoding);
     String erkanntesEncoding = EncodingErkennung.erkenne(file);
     CsvTabelle tabelle;
-    List<ImportMeldung> meldungen;
     try
     {
       tabelle = new CsvTabelle(text);
-      MitgliederImportPruefung pruefung = new MitgliederImportPruefung(tabelle);
-      pruefung.pruefeEncoding(text, encoding,
-          CsvTabelle.lies(file, erkanntesEncoding), erkanntesEncoding);
-      meldungen = pruefung.pruefe();
     }
     catch (ApplicationException e)
     {
-      meldungen = List.of(new ImportMeldung(true, 0, "", "", e.getMessage()));
-      tabelle = null;
+      ImportMeldung meldung = new ImportMeldung(true, 0, "", "",
+          e.getMessage());
+      monitor.log(meldung.getArt() + ": " + meldung);
+      throw new ImportPruefungException(List.of(meldung));
+    }
+    String erkannt = CsvTabelle.lies(file, erkanntesEncoding);
+    MitgliederImportPruefung pruefung = new MitgliederImportPruefung(tabelle);
+    pruefung.pruefeEncoding(text, encoding, erkannt, erkanntesEncoding);
+    List<ImportMeldung> meldungen = pruefung.pruefe();
+
+    List<ImportTreffer> treffer = pruefung.getTreffer();
+    if (!treffer.isEmpty())
+    {
+      CsvTabelle mitIds = tabelle.mitIds(treffer.stream()
+          .collect(Collectors.toMap(ImportTreffer::zeile, ImportTreffer::id)));
+      MitgliederImportPruefung pruefungMitIds = new MitgliederImportPruefung(
+          mitIds);
+      pruefungMitIds.pruefeEncoding(text, encoding, erkannt,
+          erkanntesEncoding);
+      List<ImportMeldung> meldungenMitIds = pruefungMitIds.pruefe();
+      // Ist die Datei in jedem Fall fehlerhaft, erübrigt sich die Frage
+      if (!hatFehler(meldungen) || !hatFehler(meldungenMitIds))
+      {
+        ImportMeldung ursache = pruefung.getUrsache();
+        if (sollenAktualisiertWerden(treffer, ursache))
+        {
+          monitor.log("Vorhandene Mitglieder, die aktualisiert werden: "
+              + treffer.size());
+          tabelle = mitIds;
+          meldungen = meldungenMitIds;
+        }
+        else
+        {
+          monitor.log("Vorhandene Mitglieder, die doppelt angelegt werden: "
+              + treffer.size());
+          // Das stand schon in der Frage
+          meldungen.remove(ursache);
+        }
+      }
     }
     for (ImportMeldung meldung : meldungen)
     {
       monitor.log(meldung.getArt() + ": " + meldung);
     }
-    if (meldungen.stream().anyMatch(ImportMeldung::fehler))
+    if (hatFehler(meldungen))
     {
       throw new ImportPruefungException(meldungen);
     }
@@ -1408,6 +1448,32 @@ public class MitgliederImport implements Importer
           "Nach den Hinweisen zur Datei wurde nicht weitergemacht");
     }
     return tabelle;
+  }
+
+  private static boolean hatFehler(List<ImportMeldung> meldungen)
+  {
+    return meldungen.stream().anyMatch(ImportMeldung::fehler);
+  }
+
+  private static boolean sollenAktualisiertWerden(List<ImportTreffer> treffer,
+      ImportMeldung ursache) throws Exception
+  {
+    Auswahl auswahl;
+    try
+    {
+      auswahl = new ImportTrefferDialog(treffer, ursache.text()).open();
+    }
+    catch (OperationCanceledException e)
+    {
+      // Mit Escape geschlossen
+      auswahl = Auswahl.ABBRECHEN;
+    }
+    if (auswahl == Auswahl.ABBRECHEN)
+    {
+      throw new ApplicationException("Es gibt Mitglieder in der Datei schon, "
+          + "aber ohne ihre ID in der Spalte id");
+    }
+    return auswahl == Auswahl.AKTUALISIEREN;
   }
 
   private static boolean trotzdemImportieren(List<ImportMeldung> hinweise)
@@ -1559,7 +1625,7 @@ public class MitgliederImport implements Importer
 
     private boolean hatSpalte(String spalte)
     {
-      return results.indexOf(spalte) >= 0;
+      return results.hat(spalte);
     }
 
     /** Inhalt der Zelle, null wenn die Spalte fehlt oder die Zelle leer ist. */

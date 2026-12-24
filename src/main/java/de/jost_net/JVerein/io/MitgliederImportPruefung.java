@@ -39,9 +39,12 @@ import de.jost_net.JVerein.keys.Zahlungstermin;
 import de.jost_net.JVerein.keys.Zahlungsweg;
 import de.jost_net.JVerein.rmi.Beitragsgruppe;
 import de.jost_net.JVerein.rmi.Eigenschaft;
+import de.jost_net.JVerein.rmi.Eigenschaften;
 import de.jost_net.JVerein.rmi.Felddefinition;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.Mitgliedstyp;
+import de.jost_net.JVerein.rmi.SekundaereBeitragsgruppe;
+import de.jost_net.JVerein.rmi.Zusatzfelder;
 import de.jost_net.JVerein.util.EmailValidator;
 import de.jost_net.OBanToo.SEPA.BIC;
 import de.jost_net.OBanToo.SEPA.IBAN;
@@ -71,6 +74,9 @@ class MitgliederImportPruefung
   private static final DateTimeFormatter DATUM = DateTimeFormatter
       .ofPattern("d.M.uuuu").withResolverStyle(ResolverStyle.STRICT);
 
+  private static final DateTimeFormatter ANZEIGE = DateTimeFormatter
+      .ofPattern("dd.MM.uuuu");
+
   /** Spuren falsch gelesener Umlaute, auch wenn sie schon in der Datei sind */
   private static final Pattern KAPUTT = Pattern
       .compile("\uFFFD|\\p{IsHan}|Ã[^\\p{IsAlphabetic}\\s]|Ã[ŸƒÂ]"
@@ -92,12 +98,29 @@ class MitgliederImportPruefung
   /** Lokale (negative) Id -> Zeile */
   private final Map<Integer, Integer> lokaleIds = new HashMap<>();
 
-  /** Name, Vorname und Geburtsdatum -> wo es das Mitglied schon gibt */
-  private final Map<String, String> bekannte = new HashMap<>();
+  /** Name, Vorname und Geburtsdatum -> Mitglieder in OpenJVerein */
+  private final Map<String, List<Mitglied>> vorhandene = new HashMap<>();
+
+  /** Name, Vorname und Geburtsdatum -> Zeilen in der Datei */
+  private final Map<String, List<Integer>> inDatei = new HashMap<>();
+
+  /** ID aus der Datei -> Zeile */
+  private final Map<Integer, Integer> ids = new HashMap<>();
+
+  private final List<ImportTreffer> treffer = new ArrayList<>();
+
+  /** Zeilen mit Mitgliedern, die es ohne ID in der Datei schon gibt */
+  private final List<Integer> ohneId = new ArrayList<>();
+
+  private ImportMeldung ursache;
 
   private final Map<String, Integer> externeNummern = new HashMap<>();
 
   private final List<Felddefinition> zusatzfelder = new ArrayList<>();
+
+  private final List<Eigenschaft> eigenschaften = new ArrayList<>();
+
+  private final List<Beitragsgruppe> sekundaere = new ArrayList<>();
 
   /** Spalte -> so viele Zeichen passen in die Datenbank */
   private final Map<String, Integer> laengen = new HashMap<>();
@@ -178,10 +201,12 @@ class MitgliederImportPruefung
     }
     for (Eigenschaft e : liste(Eigenschaft.class))
     {
+      eigenschaften.add(e);
       bekannt.add(klein("eigenschaft_" + e.getBezeichnung()));
     }
     for (Beitragsgruppe bg : liste(Beitragsgruppe.class))
     {
+      sekundaere.add(bg);
       bekannt.add(klein("sekundaer_" + bg.getBezeichnung()));
     }
 
@@ -307,9 +332,21 @@ class MitgliederImportPruefung
   {
     for (Mitglied m : liste(Mitglied.class))
     {
-      bekannte.put(
-          schluessel(m.getName(), m.getVorname(), datum(m.getGeburtsdatum())),
-          "in OpenJVerein");
+      vorhandene
+          .computeIfAbsent(schluessel(m.getName(), m.getVorname(),
+              datum(m.getGeburtsdatum())), s -> new ArrayList<>())
+          .add(m);
+    }
+    for (Zeile z : tabelle.getZeilen())
+    {
+      zeile = z;
+      inDatei.computeIfAbsent(schluessel(), s -> new ArrayList<>())
+          .add(z.nummer());
+      Integer id = ganzzahl(wert("id"));
+      if (id != null && id > 0)
+      {
+        ids.putIfAbsent(id, z.nummer());
+      }
     }
     leseLaengen();
     merkeLokaleIds();
@@ -320,6 +357,11 @@ class MitgliederImportPruefung
       pruefeZeichen();
       pruefeLaengen();
       pruefeZeile();
+    }
+    if (!ohneId.isEmpty())
+    {
+      ursache = ursache();
+      meldungen.add(ursache);
     }
     for (Map.Entry<String, List<Integer>> e : fehlendeSpalten.entrySet())
     {
@@ -530,7 +572,11 @@ class MitgliederImportPruefung
     }
     if (neu)
     {
-      pruefeDoppelt();
+      pruefeDoppelt(typ);
+    }
+    else
+    {
+      pruefeLeereZellen(vorhanden, mitglied);
     }
   }
 
@@ -553,7 +599,7 @@ class MitgliederImportPruefung
     if (austritt != null && eintritt != null && !austritt.isAfter(eintritt))
     {
       fehler("austritt", "Der Austritt muss nach dem Eintritt am "
-          + DATUM.format(eintritt) + " liegen.");
+          + ANZEIGE.format(eintritt) + " liegen.");
     }
     pruefeDatum("kuendigung");
     LocalDate sterbetag = pruefeDatum("sterbetag");
@@ -839,41 +885,220 @@ class MitgliederImportPruefung
     }
   }
 
-  private void pruefeDoppelt()
+  /**
+   * Sucht neue Mitglieder, die es schon gibt. Eindeutige Treffer sammelt
+   * {@link #getTreffer()}, dort kann der Import nachfragen.
+   */
+  private void pruefeDoppelt(String typ) throws RemoteException
   {
-    LocalDate geburt = null;
+    if (wert("name").isEmpty())
+    {
+      return;
+    }
+    String person = wert("name") + ", " + wert("vorname");
+    int erste = inDatei.get(schluessel()).get(0);
+    if (erste != zeile.nummer())
+    {
+      meldungen.add(new ImportMeldung(false, zeile.nummer(), "", person,
+          "Dieses Mitglied steht mit demselben Namen und Geburtsdatum schon "
+              + "in Zeile " + erste + ". Es würde doppelt angelegt."));
+    }
+    List<Mitglied> gefunden = vorhandene.getOrDefault(schluessel(), List.of());
+    if (gefunden.isEmpty())
+    {
+      return;
+    }
+    ohneId.add(zeile.nummer());
+    String hindernis = null;
+    Mitglied m = gefunden.get(0);
+    if (gefunden.size() > 1)
+    {
+      hindernis = "Es gibt dort " + gefunden.size() + " davon.";
+    }
+    else if (inDatei.get(schluessel()).size() > 1)
+    {
+      hindernis = "In der Datei steht es mehrfach.";
+    }
+    else if (geburtsdatum() == null)
+    {
+      hindernis = "Ohne Geburtsdatum ist nicht sicher, ob es dieselbe Person "
+          + "ist.";
+    }
+    else if (ids.containsKey(Integer.valueOf(m.getID())))
+    {
+      hindernis = "Es wird schon in Zeile " + ids.get(Integer.valueOf(m.getID()))
+          + " geändert.";
+    }
+    else if (!m.getMitgliedstyp().getID().equals(typ))
+    {
+      hindernis = "Es hat dort einen anderen Mitgliedstyp.";
+    }
+    if (hindernis == null)
+    {
+      treffer.add(new ImportTreffer(zeile.nummer(), m.getID(),
+          person + ", geboren am " + ANZEIGE.format(geburtsdatum())));
+      return;
+    }
+    meldungen.add(new ImportMeldung(false, zeile.nummer(), "", person,
+        "Ein Mitglied mit diesem Namen und Geburtsdatum gibt es schon in "
+            + "OpenJVerein. " + hindernis + " Es würde doppelt angelegt. Zum "
+            + "Ändern die richtige ID in die Spalte id eintragen: "
+            + gefunden.stream().map(MitgliederImportPruefung::id)
+                .collect(Collectors.joining(" oder "))
+            + "."));
+  }
+
+  private static String id(Mitglied m)
+  {
     try
     {
-      geburt = LocalDate.parse(wert("geburtsdatum"), DATUM);
+      return m.getID();
     }
-    catch (DateTimeParseException e)
+    catch (RemoteException e)
     {
-      // Wird bei den Datumsangaben gemeldet
+      throw new IllegalStateException(e);
     }
-    String wo = bekannte.putIfAbsent(
-        schluessel(wert("name"), wert("vorname"), geburt),
-        "in Zeile " + zeile.nummer());
-    if (wo != null && !wert("name").isEmpty())
+  }
+
+  private ImportMeldung ursache()
+  {
+    int index = tabelle.indexOf("id");
+    return new ImportMeldung(false, tabelle.getKopf().nummer(),
+        index < 0 ? "id" : "id (" + CsvTabelle.buchstabe(index) + ")", "",
+        (index < 0 ? "Die Spalte id fehlt in der Datei. "
+            : "In der Spalte id fehlt die ID aus OpenJVerein. ")
+            + "Nur an der ID erkennt der Import ein vorhandenes Mitglied, "
+            + "ohne sie legt er ein neues an. Schon vorhanden sind die "
+            + "Mitglieder aus " + zeilen(ohneId) + ".");
+  }
+
+  /**
+   * Eindeutig erkannte Mitglieder, für die in der Datei die ID fehlt. Mit einem
+   * falschen Encoding gibt es keine, sonst würden Umlaute überschrieben.
+   */
+  List<ImportTreffer> getTreffer()
+  {
+    return falschesEncoding ? List.of() : treffer;
+  }
+
+  /** Hinweis auf die fehlenden IDs, null wenn keine gebraucht wird. */
+  ImportMeldung getUrsache()
+  {
+    return ursache;
+  }
+
+  // ---- Leere Zellen bei vorhandenen Mitgliedern ----
+
+  /** Meldet Werte, die der Import wegen einer leeren Zelle verändert. */
+  private void pruefeLeereZellen(Mitglied m, boolean mitglied)
+      throws RemoteException
+  {
+    leer("anrede", m.getAnrede(), "");
+    leer("adressierungszusatz", m.getAdressierungszusatz(), "");
+    leer("strasse", m.getStrasse(), "");
+    leer("plz", m.getPlz(), "");
+    leer("ort", m.getOrt(), "");
+    leer("adresstyp", m.getMitgliedstyp().getID(), Mitgliedstyp.MITGLIED);
+    leer("personenart", klein(m.getPersonenart()), "n");
+    leer("geschlecht", m.getGeschlecht(), "o");
+    leer("mandatversion", text(m.getMandatVersion()), "0");
+    leer("zahlungsweg", text(m.getZahlungsweg()),
+        text(Einstellungen.getEinstellung(Property.ZAHLUNGSWEG)));
+    if (einstellung(Property.INDIVIDUELLEBEITRAEGE))
     {
-      meldungen.add(new ImportMeldung(false, zeile.nummer(), "",
-          (wert("name") + ", " + wert("vorname")),
-          "Ein Mitglied mit diesem Namen und Geburtsdatum gibt es schon " + wo
-              + ". Es würde doppelt angelegt."));
+      leer("individuellerbeitrag", text(m.getIndividuellerBeitrag()), "");
     }
+    int model = (Integer) Einstellungen.getEinstellung(Property.BEITRAGSMODEL);
+    if (model == Beitragsmodel.MONATLICH12631.getKey()
+        && m.getZahlungsrhythmus() != null)
+    {
+      leer("zahlungsrhythmus", text(m.getZahlungsrhythmus().getKey()),
+          text(Einstellungen.getEinstellung(Property.ZAHLUNGSRHYTMUS)));
+    }
+    if (model == Beitragsmodel.FLEXIBEL.getKey()
+        && m.getZahlungstermin() != null)
+    {
+      leer("zahlungstermin", text(m.getZahlungstermin().getKey()),
+          text(Zahlungstermin.MONATLICH.getKey()));
+    }
+
+    for (Felddefinition f : zusatzfelder)
+    {
+      String spalte = "zusatzfeld_" + f.getName();
+      if (istLeer(spalte))
+      {
+        Zusatzfelder z = erstes(Zusatzfelder.class, m, "felddefinition", f);
+        leer(spalte, z == null ? "" : z.getString(), "");
+      }
+    }
+    for (Eigenschaft e : eigenschaften)
+    {
+      String spalte = "eigenschaft_" + e.getBezeichnung();
+      if (istLeer(spalte)
+          && erstes(Eigenschaften.class, m, "eigenschaft", e) != null)
+      {
+        leer(spalte, "ja", "");
+      }
+    }
+    for (Beitragsgruppe bg : sekundaere)
+    {
+      String spalte = "sekundaer_" + bg.getBezeichnung();
+      if (mitglied && istLeer(spalte) && erstes(SekundaereBeitragsgruppe.class,
+          m, "beitragsgruppe", bg) != null)
+      {
+        leer(spalte, "ja", "");
+      }
+    }
+  }
+
+  private boolean istLeer(String spalte)
+  {
+    return hat(spalte) && wert(spalte).isEmpty();
+  }
+
+  private void leer(String spalte, String bisher, String danach)
+  {
+    if (!istLeer(spalte) || bisher == null || bisher.isEmpty()
+        || bisher.equals(danach))
+    {
+      return;
+    }
+    hinweis(spalte, "Die Zelle ist leer, der bisherige Wert \"" + kurz(bisher)
+        + "\" von " + wer() + (danach.isEmpty() ? " wird gelöscht."
+            : " wird durch \"" + danach + "\" ersetzt."));
+  }
+
+  private String wer()
+  {
+    return wert("name").isEmpty() ? "Mitglied " + wert("id")
+        : wert("name") + ", " + wert("vorname");
+  }
+
+  private static String text(Object wert)
+  {
+    return wert == null ? "" : wert.toString();
+  }
+
+  private static <T extends DBObject> T erstes(Class<T> typ, Mitglied m,
+      String spalte, DBObject wert) throws RemoteException
+  {
+    DBIterator<T> it = Einstellungen.getDBService().createList(typ);
+    it.addFilter("mitglied = ?", m.getID());
+    it.addFilter(spalte + " = ?", wert.getID());
+    return it.hasNext() ? it.next() : null;
   }
 
   // ---- Hilfen ----
 
   private boolean hat(String spalte)
   {
-    return tabelle.indexOf(spalte) >= 0;
+    return tabelle.hat(spalte);
   }
 
   /** Inhalt der Zelle, leer wenn die Spalte fehlt. */
   private String wert(String spalte)
   {
-    int i = tabelle.indexOf(spalte);
-    return i < 0 || i >= zeile.werte().size() ? "" : zeile.werte().get(i);
+    return tabelle.wert(zeile, spalte);
   }
 
   private void fehler(String spalte, String text)
@@ -918,7 +1143,7 @@ class MitgliederImportPruefung
     }
   }
 
-  /** Warum ist die Spalte Pflicht? Leer, wenn sie es immer ist. */
+  /** Wann ist die Spalte ein Pflichtfeld? */
   private static String grund(String spalte)
   {
     switch (spalte)
@@ -926,13 +1151,17 @@ class MitgliederImportPruefung
       case "iban":
       case "mandatid":
       case "mandatdatum":
-        return " Bei Zahlungsweg Basislastschrift ist das Pflicht.";
+        return " Pflichtfeld bei Zahlungsweg Basislastschrift.";
       case "eintritt":
       case "geburtsdatum":
       case "externemitgliedsnummer":
-        return " Das ist in den Einstellungen als Pflicht festgelegt.";
+        return " Pflichtfeld laut Einstellungen.";
+      case "vorname":
+        return " Pflichtfeld bei natürlichen Personen.";
+      case "beitragsgruppe":
+        return " Pflichtfeld bei Mitgliedern.";
       default:
-        return "";
+        return " Pflichtfeld.";
     }
   }
 
@@ -996,14 +1225,7 @@ class MitgliederImportPruefung
 
   private static Integer ganzzahl(String wert)
   {
-    try
-    {
-      return Integer.valueOf(wert);
-    }
-    catch (NumberFormatException e)
-    {
-      return null;
-    }
+    return CsvTabelle.ganzzahl(wert);
   }
 
   private static boolean einstellung(Property property) throws RemoteException
@@ -1059,6 +1281,24 @@ class MitgliederImportPruefung
     return datum == null ? null
         : new Date(datum.getTime()).toInstant().atZone(ZoneId.systemDefault())
             .toLocalDate();
+  }
+
+  /** Geburtsdatum der Zeile, null wenn es fehlt oder ungültig ist. */
+  private LocalDate geburtsdatum()
+  {
+    try
+    {
+      return LocalDate.parse(wert("geburtsdatum"), DATUM);
+    }
+    catch (DateTimeParseException e)
+    {
+      return null;
+    }
+  }
+
+  private String schluessel()
+  {
+    return schluessel(wert("name"), wert("vorname"), geburtsdatum());
   }
 
   private static String schluessel(String name, String vorname,

@@ -29,6 +29,8 @@ import org.mockito.MockedConstruction;
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.gui.dialogs.ImportMeldungenDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog.Auswahl;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
@@ -56,6 +58,16 @@ class MitgliederImportPruefungTest extends AbstractH2Test
   /** Hinweise, die der Dialog angezeigt hat */
   private final List<String> hinweise = new ArrayList<>();
 
+  private MockedConstruction<ImportTrefferDialog> frage;
+
+  /** Antwort auf die Frage, ob vorhandene Mitglieder aktualisiert werden */
+  private Auswahl auswahl = Auswahl.AKTUALISIEREN;
+
+  /** Mitglieder und Ursache, die in der Frage standen */
+  private final List<ImportTreffer> gefragt = new ArrayList<>();
+
+  private String ursache = "";
+
   private ProgressMonitor monitor;
 
   @BeforeEach
@@ -66,6 +78,12 @@ class MitgliederImportPruefungTest extends AbstractH2Test
       ((List<?>) context.arguments().get(0))
           .forEach(m -> hinweise.add(m.toString()));
       when(d.open()).thenAnswer(i -> weiter);
+    });
+    frage = mockConstruction(ImportTrefferDialog.class, (d, context) -> {
+      ((List<?>) context.arguments().get(0))
+          .forEach(t -> gefragt.add((ImportTreffer) t));
+      ursache = (String) context.arguments().get(1);
+      when(d.open()).thenAnswer(i -> auswahl);
     });
     Einstellungen.setEinstellung(Property.EXTERNEMITGLIEDSNUMMER, false);
     Einstellungen.setEinstellung(Property.EINTRITTSDATUMPFLICHT, false);
@@ -89,6 +107,7 @@ class MitgliederImportPruefungTest extends AbstractH2Test
   void tearDown()
   {
     dialog.close();
+    frage.close();
   }
 
   private void importiere(String text, String gespeichertAls, String encoding)
@@ -213,7 +232,7 @@ class MitgliederImportPruefungTest extends AbstractH2Test
     {
       assertTrue(fehler.stream().anyMatch(f -> f.startsWith("Zeile 1, Spalte "
           + spalte + ": Diese Spalte fehlt in der Datei. Sie wird gebraucht "
-          + "für Zeile 3. Bei Zahlungsweg Basislastschrift")),
+          + "für Zeile 3. Pflichtfeld bei Zahlungsweg Basislastschrift")),
           spalte + " in " + fehler);
     }
   }
@@ -463,26 +482,217 @@ class MitgliederImportPruefungTest extends AbstractH2Test
 
   // ---- Doppelte Mitglieder ----
 
+  private static final String ANNA = """
+      name;vorname;beitragsgruppe;geburtsdatum;ort
+      Muster;Anna;Aktiv;01.02.1985;Hof
+      """;
+
+  private Mitglied anna() throws Exception
+  {
+    return mitVorname("Anna");
+  }
+
+  private Mitglied mitVorname(String vorname) throws Exception
+  {
+    for (Mitglied m : mitglieder())
+    {
+      if (vorname.equals(m.getVorname()))
+      {
+        return m;
+      }
+    }
+    throw new AssertionError(vorname + " fehlt");
+  }
+
   @Test
-  void zweiterImportDerselbenDateiWarnt() throws Exception
+  void zweiterImportFragtUndAktualisiert() throws Exception
+  {
+    importiere(ANNA);
+    assertEquals(List.of(), gefragt);
+    String id = anna().getID();
+
+    importiere(ANNA.replace("Hof", "Ulm") + "Muster;Berta;Aktiv;;Bonn");
+
+    assertEquals(List.of(
+        new ImportTreffer(2, id, "Muster, Anna, geboren am 01.02.1985")),
+        gefragt);
+    assertTrue(ursache.startsWith("Die Spalte id fehlt in der Datei. Nur "
+        + "an der ID erkennt der Import ein vorhandenes Mitglied"), ursache);
+    assertTrue(ursache.contains("aus Zeile 2."), ursache);
+    assertEquals(List.of(), hinweise);
+    assertEquals(2, mitglieder().size());
+    assertEquals("Ulm", anna().getOrt());
+    assertEquals(id, anna().getID());
+  }
+
+  @Test
+  void vorhandeneKoennenDoppeltAngelegtWerden() throws Exception
+  {
+    importiere(ANNA);
+    auswahl = Auswahl.NEU_ANLEGEN;
+    importiere(ANNA);
+
+    assertEquals(List.of(), hinweise);
+    assertEquals(2, mitglieder().size());
+  }
+
+  @Test
+  void abbruchDerFrageSpeichertNichts() throws Exception
+  {
+    importiere(ANNA);
+    auswahl = Auswahl.ABBRECHEN;
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> importiere(ANNA.replace("Hof", "Ulm")));
+
+    assertTrue(e.getMessage().contains("Spalte id"), e.getMessage());
+    assertEquals(1, mitglieder().size());
+    assertEquals("Hof", anna().getOrt());
+  }
+
+  @Test
+  void leereIdNenntDieSpalte() throws Exception
+  {
+    importiere(ANNA);
+    importiere("""
+        id;name;vorname;geburtsdatum;ort
+        ;Muster;Anna;1.2.1985;Ulm""");
+
+    // Zum Aktualisieren braucht es keine Beitragsgruppe
+    assertTrue(ursache.startsWith("In der Spalte id fehlt die ID"), ursache);
+    assertEquals("Ulm", anna().getOrt());
+    assertEquals("Aktiv", anna().getBeitragsgruppe().getBezeichnung());
+  }
+
+  @Test
+  void ohneGeburtsdatumWirdNurGewarnt() throws Exception
   {
     String text = """
-        name;vorname;beitragsgruppe;geburtsdatum
-        Muster;Anna;Aktiv;01.02.1985
-        Muster;Berta;Aktiv;""";
+        name;vorname;beitragsgruppe
+        Muster;Anna;Aktiv""";
     importiere(text);
-    assertEquals(List.of(), hinweise);
+    importiere(text);
 
-    weiter = false;
-    ApplicationException e = assertThrows(ApplicationException.class,
-        () -> importiere(text));
-
-    assertTrue(e.getMessage().startsWith("Import abgebrochen"));
+    assertEquals(List.of(), gefragt);
     assertEquals(2, hinweise.size(), hinweise.toString());
-    assertTrue(hinweise.get(0).startsWith("Zeile 2, Wert \"Muster, Anna\": "
-        + "Ein Mitglied mit diesem Namen und Geburtsdatum gibt es schon in "
-        + "OpenJVerein."), hinweise.get(0));
+    assertTrue(hinweise.get(0).startsWith("Zeile 1, Spalte id: Die Spalte id "
+        + "fehlt in der Datei."), hinweise.get(0));
+    assertTrue(hinweise.get(1).contains("Ohne Geburtsdatum ist nicht sicher"),
+        hinweise.get(1));
     assertEquals(2, mitglieder().size());
+  }
+
+  @Test
+  void mehrereTrefferNennenAlleIds() throws Exception
+  {
+    importiere(ANNA);
+    auswahl = Auswahl.NEU_ANLEGEN;
+    importiere(ANNA);
+    gefragt.clear();
+    importiere(ANNA);
+
+    assertEquals(List.of(), gefragt);
+    assertTrue(hinweise.get(1).contains("Es gibt dort 2 davon."),
+        hinweise.toString());
+    for (Mitglied m : mitglieder().subList(0, 2))
+    {
+      assertTrue(hinweise.get(1).contains(m.getID()), hinweise.get(1));
+    }
+  }
+
+  @Test
+  void mehrfachInDerDateiWirdNichtZugeordnet() throws Exception
+  {
+    importiere(ANNA);
+    importiere(ANNA + "Muster;Anna;Aktiv;01.02.1985;Ulm");
+
+    assertEquals(List.of(), gefragt);
+    assertTrue(hinweise.stream()
+        .anyMatch(h -> h.contains("In der Datei steht es mehrfach.")),
+        hinweise.toString());
+  }
+
+  @Test
+  void mitgliedMitIdInAndererZeileWirdNichtZugeordnet() throws Exception
+  {
+    importiere(ANNA);
+    try (var ueberschreiben = mockConstruction(
+        de.willuhn.jameica.gui.dialogs.YesNoDialog.class,
+        (d, c) -> when(d.open()).thenReturn(true)))
+    {
+      importiere("""
+          id;name;vorname;beitragsgruppe;geburtsdatum
+          ;Muster;Anna;Aktiv;01.02.1985
+          %s;Meier;Anna;Aktiv;01.02.1985""".formatted(anna().getID()));
+    }
+
+    assertEquals(List.of(), gefragt);
+    assertTrue(hinweise.stream()
+        .anyMatch(h -> h.contains("Es wird schon in Zeile 3 geändert.")),
+        hinweise.toString());
+  }
+
+  @Test
+  void verweiseAufErkannteMitgliederBleibenErhalten() throws Exception
+  {
+    Einstellungen.setEinstellung(Property.ABWEICHENDEZAHLER, true);
+    importiere(ANNA);
+    importiere("""
+        id;name;vorname;beitragsgruppe;geburtsdatum;abweichende_zahlerid
+        -1;Muster;Anna;Aktiv;01.02.1985;
+        ;Muster;Berta;Aktiv;03.04.1990;-1""");
+
+    assertEquals(2, mitglieder().size());
+    assertEquals(anna().getID(),
+        String.valueOf(mitVorname("Berta").getAbweichenderZahlerID()));
+  }
+
+  @Test
+  void fehlerInDerDateiKommenVorDerFrage() throws Exception
+  {
+    importiere(ANNA);
+    List<String> fehler = fehler(
+        ANNA + "Muster;Berta;Aktiv;31.02.1985;Ulm");
+
+    assertEquals(1, fehler.size(), fehler.toString());
+    assertEquals(List.of(), gefragt);
+  }
+
+  @Test
+  void falschesEncodingAktualisiertNichts() throws Exception
+  {
+    importiere(ANNA);
+    weiter = false;
+    assertThrows(ApplicationException.class,
+        () -> importiere(ANNA.replace("Hof", "Übungshausen"), "windows-1252",
+            "UTF-8"));
+
+    assertEquals(List.of(), gefragt);
+    assertTrue(hinweise.get(0).contains("Encoding"), hinweise.toString());
+    assertEquals("Hof", anna().getOrt());
+  }
+
+  @Test
+  void leereZelleNenntDenWertDerGeloeschtWird() throws Exception
+  {
+    zusatzfeld("lizenz", Datentyp.ZEICHENFOLGE);
+    importiere("""
+        name;vorname;beitragsgruppe;geburtsdatum;ort;geschlecht;email;zusatzfeld_lizenz
+        Muster;Anna;Aktiv;01.02.1985;Hof;w;a@example.org;4711""");
+    weiter = false;
+    assertThrows(ApplicationException.class, () -> importiere("""
+        name;vorname;beitragsgruppe;geburtsdatum;ort;geschlecht;email;zusatzfeld_lizenz
+        Muster;Anna;Aktiv;01.02.1985;;;;"""));
+
+    // Eine leere E-Mail-Adresse lässt der Import unverändert
+    assertEquals(List.of(
+        "Zeile 2, Spalte ort (E): Die Zelle ist leer, der bisherige Wert "
+            + "\"Hof\" von Muster, Anna wird gelöscht.",
+        "Zeile 2, Spalte geschlecht (F): Die Zelle ist leer, der bisherige "
+            + "Wert \"w\" von Muster, Anna wird durch \"o\" ersetzt.",
+        "Zeile 2, Spalte zusatzfeld_lizenz (H): Die Zelle ist leer, der "
+            + "bisherige Wert \"4711\" von Muster, Anna wird gelöscht."),
+        hinweise);
+    assertEquals("Hof", anna().getOrt());
   }
 
   @Test

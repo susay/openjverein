@@ -952,7 +952,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         %s;Mustermann;""".formatted(anna.getID())));
 
     assertEquals(0, anzahlEigenschaften(anna, eigenschaft));
-    verify(monitor, never()).log(anyString());
+    verify(monitor).log(contains("Spalte eigenschaft_newsletter (C): Die "
+        + "Zelle ist leer, der bisherige Wert \"ja\""));
   }
 
   @Test

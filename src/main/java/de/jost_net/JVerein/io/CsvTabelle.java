@@ -6,8 +6,10 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import de.willuhn.util.ApplicationException;
 
@@ -37,6 +39,9 @@ class CsvTabelle
 
   private final List<Zeile> zeilen = new ArrayList<>();
 
+  /** Zeilennummer -> Spalte -> Wert, der nicht aus der Datei stammt */
+  private final Map<Integer, Map<String, String>> ergaenzt = new HashMap<>();
+
   private int position = -1;
 
   CsvTabelle(File file, String encoding)
@@ -59,6 +64,68 @@ class CsvTabelle
       throw new ApplicationException("Die Datei ist leer.");
     }
     kopf = zeilen.remove(0);
+  }
+
+  private CsvTabelle(CsvTabelle andere)
+  {
+    kopf = andere.kopf;
+    zeilen.addAll(andere.zeilen);
+  }
+
+  /**
+   * Dieselbe Tabelle mit den IDs vorhandener Mitglieder. Verweise auf eine
+   * ersetzte lokale ID zeigen danach auf das vorhandene Mitglied.
+   *
+   * @param ids
+   *          Zeilennummer -> ID in der Datenbank
+   */
+  CsvTabelle mitIds(Map<Integer, String> ids)
+  {
+    CsvTabelle neu = new CsvTabelle(this);
+    Map<Integer, String> lokale = new HashMap<>();
+    for (Zeile zeile : zeilen)
+    {
+      String id = ids.get(zeile.nummer());
+      if (id != null)
+      {
+        Integer alt = ganzzahl(wert(zeile, "id"));
+        if (alt != null)
+        {
+          lokale.put(alt, id);
+        }
+        neu.ergaenze(zeile, "id", id);
+      }
+    }
+    for (Zeile zeile : zeilen)
+    {
+      for (String spalte : List.of("voll_zahlerid", "abweichende_zahlerid"))
+      {
+        String id = lokale.get(ganzzahl(wert(zeile, spalte)));
+        if (id != null)
+        {
+          neu.ergaenze(zeile, spalte, id);
+        }
+      }
+    }
+    return neu;
+  }
+
+  private void ergaenze(Zeile zeile, String spalte, String wert)
+  {
+    ergaenzt.computeIfAbsent(zeile.nummer(), n -> new HashMap<>()).put(spalte,
+        wert);
+  }
+
+  static Integer ganzzahl(String wert)
+  {
+    try
+    {
+      return Integer.valueOf(wert);
+    }
+    catch (NumberFormatException e)
+    {
+      return null;
+    }
   }
 
   /** Liest die Datei ohne die unsichtbare Markierung (BOM) am Anfang. */
@@ -183,22 +250,45 @@ class CsvTabelle
     return -1;
   }
 
-  int findColumn(String spalte) throws SQLException
+  /** Gibt es die Spalte in der Datei oder wurde sie ergänzt? */
+  boolean hat(String spalte)
   {
+    return indexOf(spalte) >= 0 || ergaenzt.values().stream()
+        .anyMatch(werte -> werte.containsKey(spalte));
+  }
+
+  /** Inhalt der Zelle, leer wenn die Spalte fehlt. */
+  String wert(Zeile zeile, String spalte)
+  {
+    String wert = ergaenzt.getOrDefault(zeile.nummer(), Map.of()).get(spalte);
+    if (wert != null)
+    {
+      return wert;
+    }
     int index = indexOf(spalte);
-    if (index < 0)
+    return index < 0 || index >= zeile.werte().size() ? ""
+        : zeile.werte().get(index);
+  }
+
+  /** Stammt die ID der aktuellen Zeile nicht aus der Datei? */
+  boolean istIdErgaenzt()
+  {
+    return ergaenzt.getOrDefault(getRow(), Map.of()).containsKey("id");
+  }
+
+  void findColumn(String spalte) throws SQLException
+  {
+    if (!hat(spalte))
     {
       throw new SQLException("Spalte nicht vorhanden: " + spalte);
     }
-    return index;
   }
 
   /** Inhalt der Zelle in der aktuellen Zeile, leer statt null. */
   String getString(String spalte) throws SQLException
   {
-    int index = findColumn(spalte);
-    List<String> werte = zeilen.get(position).werte();
-    return index < werte.size() ? werte.get(index) : "";
+    findColumn(spalte);
+    return wert(zeilen.get(position), spalte);
   }
 
   void beforeFirst()
