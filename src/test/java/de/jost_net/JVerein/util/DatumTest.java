@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.text.ParseException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 
 import org.junit.jupiter.api.Test;
@@ -118,5 +120,29 @@ class DatumTest
     Date faelligkeit = Datum.toDate("03.01.2027");
     assertEquals(faelligkeit,
         Datum.addInterval(faelligkeit, 0, Datum.toDate("29.11.2026")));
+  }
+
+  @Test
+  void ergaenzeJahrNimmtDasSpaetestePassende()
+  {
+    LocalDate heute = LocalDate.now();
+    DateTimeFormatter kurz = DateTimeFormatter.ofPattern("dd.MM.uu");
+    DateTimeFormatter lang = DateTimeFormatter.ofPattern("dd.MM.uuuu");
+    assertEquals(heute.format(lang), Datum.ergaenzeJahr(heute.format(kurz), 0));
+
+    // Der 28. eines Monats, damit es den Tag in jedem Jahr gibt
+    LocalDate naechstes = heute.withDayOfMonth(28).plusMonths(1);
+    assertEquals(naechstes.minusYears(100).format(lang),
+        Datum.ergaenzeJahr(naechstes.format(kurz), 0));
+    assertEquals(naechstes.format(lang),
+        Datum.ergaenzeJahr(naechstes.format(kurz), 1));
+
+    assertEquals("1.2.1985", Datum.ergaenzeJahr("1.2.85", 0));
+    assertEquals("1.2.1985", Datum.ergaenzeJahr("1.2.85", 20));
+    for (String unveraendert : new String[] { "01.02.1985", "31.02.85",
+        "29.02.85", "85", "bald", "" })
+    {
+      assertEquals(unveraendert, Datum.ergaenzeJahr(unveraendert, 0));
+    }
   }
 }

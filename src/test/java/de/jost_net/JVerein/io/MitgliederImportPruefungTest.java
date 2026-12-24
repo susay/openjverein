@@ -40,6 +40,7 @@ import de.jost_net.JVerein.rmi.Beitragsgruppe;
 import de.jost_net.JVerein.rmi.Felddefinition;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.server.AbstractH2Test;
+import de.jost_net.JVerein.util.Datum;
 import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.util.ApplicationException;
 import de.willuhn.util.ProgressMonitor;
@@ -180,7 +181,7 @@ class MitgliederImportPruefungTest extends AbstractH2Test
         name;vorname;beitragsgruppe;geburtsdatum;email
         Muster;Anna;Aktiv;31.02.1980;anna
         ;;;;
-        Muster;;Aktiv;01.02.85;
+        Muster;;Aktiv;31.02.85;
         Muster;Carla;Aktiv;01.02.1985;carla@example.org""");
 
     assertEquals(4, fehler.size(), fehler.toString());
@@ -191,7 +192,7 @@ class MitgliederImportPruefungTest extends AbstractH2Test
     assertTrue(fehler.get(2)
         .startsWith("Zeile 4, Spalte vorname (B): Die Zelle ist leer"));
     assertTrue(fehler.get(3).startsWith(
-        "Zeile 4, Spalte geburtsdatum (D), Wert \"01.02.85\": Das Jahr braucht vier"));
+        "Zeile 4, Spalte geburtsdatum (D), Wert \"31.02.85\": Diesen Tag gibt es"));
     verify(monitor).log(contains("Zeile 4, Spalte vorname (B)"));
   }
 
@@ -342,7 +343,7 @@ class MitgliederImportPruefungTest extends AbstractH2Test
   @ParameterizedTest
   @CsvSource({ "geburtsdatum,1985-12-24", "geburtsdatum,01.01.2999",
       "eintritt,29.02.2023", "austritt,45000", "kuendigung,bald",
-      "sterbetag,1.1.20", "geschlecht,x", "personenart,z", "adresstyp,99",
+      "sterbetag,31.2.20", "geschlecht,x", "personenart,z", "adresstyp,99",
       "adresstyp,Mitglied", "zahlungsweg,Lastschrift", "zahlungsweg,9",
       "staat,Entenhausen", "iban,DE02120300000000202052",
       "iban,'1,20301E+21'", "bic,XX", "email,anna@", "mandatdatum,31.04.2020",
@@ -478,6 +479,38 @@ class MitgliederImportPruefungTest extends AbstractH2Test
         Muster;Anna;Aktiv;Monatlich""");
 
     assertEquals(1, mitglieder().get(0).getZahlungsrhythmus().getKey());
+  }
+
+  @Test
+  void zweistelligesJahrWirdErgaenztUndGemeldet() throws Exception
+  {
+    zusatzfeld("frist", Datentyp.DATUM);
+    importiere("""
+        name;vorname;beitragsgruppe;geburtsdatum;zusatzfeld_frist
+        Muster;Anna;Aktiv;01.02.85;31.12.27""");
+
+    assertEquals(Datum.toDate("01.02.1985"),
+        mitglieder().get(0).getGeburtsdatum());
+    assertEquals(List.of(
+        "Zeile 2, Spalte geburtsdatum (D), Wert \"01.02.85\": Das Jahr hat "
+            + "nur zwei Stellen. Übernommen wird 01.02.1985.",
+        "Zeile 2, Spalte zusatzfeld_frist (E), Wert \"31.12.27\": Das Jahr "
+            + "hat nur zwei Stellen. Übernommen wird 31.12.2027."),
+        hinweise);
+  }
+
+  @Test
+  void vorhandenesMitgliedWirdAuchMitZweistelligemJahrErkannt()
+      throws Exception
+  {
+    importiere(ANNA);
+    importiere(ANNA.replace("1985;Hof", "85;Ulm"));
+
+    assertEquals(1, gefragt.size());
+    assertEquals(1, hinweise.size(), hinweise.toString());
+    assertEquals(1, mitglieder().size());
+    assertEquals("Ulm", anna().getOrt());
+    assertEquals(Datum.toDate("01.02.1985"), anna().getGeburtsdatum());
   }
 
   // ---- Doppelte Mitglieder ----

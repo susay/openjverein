@@ -1450,6 +1450,25 @@ public class MitgliederImport implements Importer
     return tabelle;
   }
 
+  /**
+   * Ergänzt ein zweistelliges Jahr passend zur Spalte, zum Beispiel liegt ein
+   * Geburtsdatum nie in der Zukunft.
+   */
+  static String ergaenzeJahr(String wert, String spalte)
+  {
+    switch (spalte)
+    {
+      case "geburtsdatum":
+      case "mandatdatum":
+      case "sterbetag":
+        return Datum.ergaenzeJahr(wert, 0);
+      case "eintritt":
+        return Datum.ergaenzeJahr(wert, 1);
+      default:
+        return Datum.ergaenzeJahr(wert, 20);
+    }
+  }
+
   private static boolean hatFehler(List<ImportMeldung> meldungen)
   {
     return meldungen.stream().anyMatch(ImportMeldung::fehler);

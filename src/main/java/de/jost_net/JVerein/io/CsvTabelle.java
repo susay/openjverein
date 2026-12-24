@@ -110,7 +110,8 @@ class CsvTabelle
     return neu;
   }
 
-  private void ergaenze(Zeile zeile, String spalte, String wert)
+  /** Ersetzt den Wert einer Zelle, die Datei bleibt unverändert. */
+  void ergaenze(Zeile zeile, String spalte, String wert)
   {
     ergaenzt.computeIfAbsent(zeile.nummer(), n -> new HashMap<>()).put(spalte,
         wert);

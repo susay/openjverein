@@ -71,6 +71,9 @@ class MitgliederImportPruefung
       "telefonprivat", "telefondienstlich", "handy", "externemitgliedsnummer",
       "vermerk1", "vermerk2");
 
+  private static final List<String> DATUMSSPALTEN = List.of("geburtsdatum",
+      "eintritt", "austritt", "kuendigung", "sterbetag", "mandatdatum");
+
   private static final DateTimeFormatter DATUM = DateTimeFormatter
       .ofPattern("d.M.uuuu").withResolverStyle(ResolverStyle.STRICT);
 
@@ -328,8 +331,36 @@ class MitgliederImportPruefung
 
   // ---- Zeilen ----
 
+  /** Schreibt 1985 statt 85, damit alle Prüfungen und der Import es nutzen. */
+  private void ergaenzeJahre() throws RemoteException
+  {
+    List<String> spalten = new ArrayList<>(DATUMSSPALTEN);
+    for (Felddefinition f : zusatzfelder)
+    {
+      if (f.getDatentyp() == Datentyp.DATUM)
+      {
+        spalten.add("zusatzfeld_" + f.getName());
+      }
+    }
+    for (Zeile z : tabelle.getZeilen())
+    {
+      zeile = z;
+      for (String spalte : spalten)
+      {
+        String neu = MitgliederImport.ergaenzeJahr(wert(spalte), spalte);
+        if (!neu.equals(wert(spalte)))
+        {
+          hinweis(spalte, "Das Jahr hat nur zwei Stellen. Übernommen wird "
+              + neu + ".");
+          tabelle.ergaenze(z, spalte, neu);
+        }
+      }
+    }
+  }
+
   private void pruefeZeilen() throws RemoteException
   {
+    ergaenzeJahre();
     for (Mitglied m : liste(Mitglied.class))
     {
       vorhandene
@@ -1172,13 +1203,8 @@ class MitgliederImportPruefung
     {
       return null;
     }
-    if (wert.matches("\\d{1,2}\\.\\d{1,2}\\.\\d{2}"))
-    {
-      fehler(spalte, "Das Jahr braucht vier Stellen, zum Beispiel "
-          + "24.12.1985.");
-      return null;
-    }
-    if (!wert.matches("\\d{1,2}\\.\\d{1,2}\\.\\d{4}"))
+    // Zweistellige Jahre sind hier schon ergänzt, wenn es den Tag gibt
+    if (!wert.matches("\\d{1,2}\\.\\d{1,2}\\.(\\d{2}|\\d{4})"))
     {
       fehler(spalte, "Das ist kein lesbares Datum. Bitte als TT.MM.JJJJ "
           + "schreiben, zum Beispiel 24.12.1985.");
