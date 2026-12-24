@@ -74,6 +74,10 @@ class MitgliederImportPruefung
   private static final List<String> DATUMSSPALTEN = List.of("geburtsdatum",
       "eintritt", "austritt", "kuendigung", "sterbetag", "mandatdatum");
 
+  /** Hier bricht ein ungültiges Datum den Import nicht ab */
+  private static final List<String> NUR_WARNUNG = List.of("kuendigung",
+      "sterbetag");
+
   private static final DateTimeFormatter DATUM = DateTimeFormatter
       .ofPattern("d.M.uuuu").withResolverStyle(ResolverStyle.STRICT);
 
@@ -331,8 +335,11 @@ class MitgliederImportPruefung
 
   // ---- Zeilen ----
 
-  /** Schreibt 1985 statt 85, damit alle Prüfungen und der Import es nutzen. */
-  private void ergaenzeJahre() throws RemoteException
+  /**
+   * Schreibt 1985 statt 85 und leert ungültige Angaben, die kein Pflichtfeld
+   * sind. Alle Prüfungen und der Import nutzen danach den neuen Wert.
+   */
+  private void bereinigeDatumsangaben() throws RemoteException
   {
     List<String> spalten = new ArrayList<>(DATUMSSPALTEN);
     for (Felddefinition f : zusatzfelder)
@@ -354,13 +361,22 @@ class MitgliederImportPruefung
               + neu + ".");
           tabelle.ergaenze(z, spalte, neu);
         }
+        if (NUR_WARNUNG.contains(spalte) && !neu.isEmpty()
+            && parse(neu) == null)
+        {
+          // Leere Zellen lassen hier den alten Wert stehen
+          hinweis(spalte, "Das ist kein gültiges Datum, der Wert wird nicht "
+              + "übernommen. Beim Ändern eines Mitglieds bleibt der alte Wert "
+              + "stehen.");
+          tabelle.ergaenze(z, spalte, "");
+        }
       }
     }
   }
 
   private void pruefeZeilen() throws RemoteException
   {
-    ergaenzeJahre();
+    bereinigeDatumsangaben();
     for (Mitglied m : liste(Mitglied.class))
     {
       vorhandene
@@ -1312,9 +1328,14 @@ class MitgliederImportPruefung
   /** Geburtsdatum der Zeile, null wenn es fehlt oder ungültig ist. */
   private LocalDate geburtsdatum()
   {
+    return parse(wert("geburtsdatum"));
+  }
+
+  private static LocalDate parse(String wert)
+  {
     try
     {
-      return LocalDate.parse(wert("geburtsdatum"), DATUM);
+      return LocalDate.parse(wert, DATUM);
     }
     catch (DateTimeParseException e)
     {

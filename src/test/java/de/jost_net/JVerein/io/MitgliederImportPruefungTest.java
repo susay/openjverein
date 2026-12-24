@@ -342,8 +342,8 @@ class MitgliederImportPruefungTest extends AbstractH2Test
 
   @ParameterizedTest
   @CsvSource({ "geburtsdatum,1985-12-24", "geburtsdatum,01.01.2999",
-      "eintritt,29.02.2023", "austritt,45000", "kuendigung,bald",
-      "sterbetag,31.2.20", "geschlecht,x", "personenart,z", "adresstyp,99",
+      "eintritt,29.02.2023", "austritt,45000",
+      "austritt,31.2.20", "geschlecht,x", "personenart,z", "adresstyp,99",
       "adresstyp,Mitglied", "zahlungsweg,Lastschrift", "zahlungsweg,9",
       "staat,Entenhausen", "iban,DE02120300000000202052",
       "iban,'1,20301E+21'", "bic,XX", "email,anna@", "mandatdatum,31.04.2020",
@@ -479,6 +479,35 @@ class MitgliederImportPruefungTest extends AbstractH2Test
         Muster;Anna;Aktiv;Monatlich""");
 
     assertEquals(1, mitglieder().get(0).getZahlungsrhythmus().getKey());
+  }
+
+  @Test
+  void ungueltigeKuendigungUndSterbetagWarnenNur() throws Exception
+  {
+    importiere("""
+        name;vorname;beitragsgruppe;kuendigung;sterbetag
+        Muster;Anna;Aktiv;bald;31.02.2020""");
+
+    assertEquals(2, hinweise.size(), hinweise.toString());
+    assertTrue(hinweise.get(0).startsWith("Zeile 2, Spalte kuendigung (D), "
+        + "Wert \"bald\": Das ist kein gültiges Datum, der Wert wird nicht "
+        + "übernommen."), hinweise.get(0));
+    assertTrue(hinweise.get(1).startsWith("Zeile 2, Spalte sterbetag (E), "
+        + "Wert \"31.02.2020\": "), hinweise.get(1));
+    assertNull(mitglieder().get(0).getKuendigung());
+    assertNull(mitglieder().get(0).getSterbetag());
+  }
+
+  @Test
+  void ungueltigeKuendigungLaesstDenAltenWertStehen() throws Exception
+  {
+    String kopf = "name;vorname;beitragsgruppe;geburtsdatum;kuendigung\n";
+    importiere(kopf + "Muster;Anna;Aktiv;01.02.1985;01.02.2026");
+    importiere(kopf + "Muster;Anna;Aktiv;01.02.1985;bald");
+
+    assertEquals(1, mitglieder().size());
+    assertEquals(Datum.toDate("01.02.2026"),
+        mitglieder().get(0).getKuendigung());
   }
 
   @Test
