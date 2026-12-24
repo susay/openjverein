@@ -120,7 +120,7 @@ public class MitgliederImport implements Importer
             }
             catch (NumberFormatException ex)
             {
-              throw new ApplicationException("Zeile " + results.getRow()
+              throw new ApplicationException("Zeile " + (results.getRow() + 1)
                   + ": Mitglied ID " + id + " ist keine gültige Integer Zahl.");
             }
           }
@@ -209,7 +209,8 @@ public class MitgliederImport implements Importer
       int verarbeitet = 0;
       while (durchlauf.next())
       {
-        anz = results.getRow();
+        // Die Kopfzeile zählt im ResultSet nicht mit, in der CSV-Datei schon
+        anz = results.getRow() + 1;
         verarbeitet++;
         monitor.setPercentComplete(verarbeitet * 100 / zeilen);
 
@@ -1320,7 +1321,7 @@ public class MitgliederImport implements Importer
       for (int zeile : durchlauf.getAbweichendeZeilen())
       {
         anz = zeile;
-        results.absolute(zeile);
+        results.absolute(zeile - 1);
         String abweichenderZahler = results.getString("abweichende_zahlerid");
         try
         {
@@ -1376,8 +1377,10 @@ public class MitgliederImport implements Importer
     catch (Exception e)
     {
       DBTransaction.rollback();
-      monitor.log("Import abgebrochen: " + e.getMessage());
       Logger.error("Fehler", e);
+      // Nicht nur protokollieren, sonst meldet der Dialog einen Erfolg
+      throw new ApplicationException("Import abgebrochen: " + e.getMessage(),
+          e);
     }
   }
 
@@ -1400,7 +1403,7 @@ public class MitgliederImport implements Importer
    * werden zuerst alle Zeilen ohne voll_zahlerid verarbeitet, danach die Zeilen
    * mit voll_zahlerid. Die voll_zahlerid wird dabei einmal vorab geprüft, so
    * dass Fehler vor dem ersten Speichern gemeldet werden. Die Zeilennummern in
-   * den Meldungen sind immer die Position in der Datei. Die abweichenden Zahler
+   * den Meldungen sind immer die Zeilen der Datei. Die abweichenden Zahler
    * werden erst nach allen Mitgliedern gesetzt, siehe getAbweichendeZeilen().
    */
   static class ZeilenDurchlauf
@@ -1449,7 +1452,7 @@ public class MitgliederImport implements Importer
       {
         return false;
       }
-      return results.absolute(reihenfolge.get(position++));
+      return results.absolute(reihenfolge.get(position++) - 1);
     }
 
     int size()
@@ -1507,6 +1510,22 @@ public class MitgliederImport implements Importer
       return wert == null || wert.isBlank() ? null : wert;
     }
 
+    /**
+     * Stehen in der aktuellen Zeile nur Trennzeichen? Excel schreibt solche
+     * Zeilen, wenn unter den Daten einmal etwas stand.
+     */
+    private boolean istLeer() throws SQLException
+    {
+      for (String spalte : spalten)
+      {
+        if (zelle(spalte) != null)
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+
     private void planen()
         throws SQLException, ApplicationException, RemoteException
     {
@@ -1515,8 +1534,12 @@ public class MitgliederImport implements Importer
       results.beforeFirst();
       while (results.next())
       {
-        int zeile = results.getRow();
+        int zeile = results.getRow() + 1;
         String zahlerId = zelle("voll_zahlerid");
+        if (istLeer())
+        {
+          continue;
+        }
         if (zahlerId == null)
         {
           ohneVollzahler.add(zeile);
@@ -1597,7 +1620,7 @@ public class MitgliederImport implements Importer
      */
     String getVollzahlerId() throws SQLException, ApplicationException
     {
-      int zeile = results.getRow();
+      int zeile = results.getRow() + 1;
       String zahlerId = zelle("voll_zahlerid");
       if (zahlerId == null)
       {
