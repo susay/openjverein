@@ -30,7 +30,7 @@ import de.jost_net.JVerein.keys.Altermodel;
 
 public class Datum
 {
-  private static final DateTimeFormatter STRENG = DateTimeFormatter
+  private static final DateTimeFormatter STRICT = DateTimeFormatter
       .ofPattern("d.M.uuuu").withResolverStyle(ResolverStyle.STRICT);
 
   /**
@@ -59,7 +59,7 @@ public class Datum
       String ergaenzt = value.substring(0, trenner) + jahr;
       try
       {
-        if (!LocalDate.parse(ergaenzt, STRENG)
+        if (!LocalDate.parse(ergaenzt, STRICT)
             .isAfter(heute.plusYears(jahreVoraus)))
         {
           return ergaenzt;
