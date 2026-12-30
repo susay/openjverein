@@ -743,6 +743,47 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         "Zeile 2: Abweichenden Zahler nicht gefunden: 99");
   }
 
+  // ---- Beschädigte Zahlen ----
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = { "handy|4,91712E+11",
+      "telefonprivat|4.91712E+11", "telefondienstlich|4,9E11" })
+  void gerundeteTelefonnummerWirdNichtUebernommen(String spalte, String wert)
+      throws Exception
+  {
+    importieren(csv("name;vorname;beitragsgruppe;" + spalte,
+        "Mustermann;Anna;Vollzahler;0171 2345678"));
+    String id = getMitgliedMitVorname("Anna").getID();
+
+    importieren(csv("id;name;" + spalte, id + ";Mustermann;" + wert));
+
+    assertEquals("0171 2345678",
+        getMitgliedMitVorname("Anna").getAttribute(spalte));
+    verify(monitor).log("Warnung: Zeile 2: " + spalte + " \"" + wert
+        + "\" ist eine gerundete Zahl und wird nicht übernommen. Bitte die "
+        + "Spalte als Text formatieren");
+    verify(monitor, times(1)).log(anyString());
+  }
+
+  @Test
+  void vierstelligePlzWirdGemeldetAberUebernommen() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;plz;staat
+        Mustermann;Anna;Vollzahler;1067;
+        Mustermann;Max;Vollzahler;1067;DE
+        Mustermann;Eva;Vollzahler;1010;AT
+        Mustermann;Paul;Vollzahler;01067;DE
+        Mustermann;Ida;Vollzahler;;DE"""));
+
+    assertEquals("1067", getMitgliedMitVorname("Anna").getPlz());
+    verify(monitor).log("Warnung: Zeile 2: plz \"1067\" hat nur vier Stellen. "
+        + "Fehlt die führende Null?");
+    verify(monitor).log("Warnung: Zeile 3: plz \"1067\" hat nur vier Stellen. "
+        + "Fehlt die führende Null?");
+    verify(monitor, times(2)).log(anyString());
+  }
+
   // ---- Bestehende Mitglieder überschreiben ----
 
   @Test

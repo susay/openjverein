@@ -58,6 +58,9 @@ import de.willuhn.util.ProgressMonitor;
 
 public class MitgliederImport implements Importer
 {
+  /** So speichern Tabellenkalkulationen lange Zahlen, z. B. 4,91712E+11 */
+  private static final String GERUNDET = "(?i)\\d([.,]\\d+)?E\\+?\\d+";
+
   @Override
   public void doImport(Object context, IOFormat format, File file,
       String encoding, ProgressMonitor monitor) throws Exception
@@ -606,11 +609,14 @@ public class MitgliederImport implements Importer
           m.setStaat("");
         }
 
+        pruefePlz(lies(results, Spalte.PLZ), m.getStaatCode(), anz, monitor);
+
         ersetzeText(results, Spalte.STRASSE, neu, m::setStrasse);
-        uebernimmText(results, Spalte.TELEFONDIENSTLICH, neu,
-            m::setTelefondienstlich);
-        uebernimmText(results, Spalte.TELEFONPRIVAT, neu, m::setTelefonprivat);
-        uebernimmText(results, Spalte.HANDY, neu, m::setHandy);
+        uebernimmTelefon(results, Spalte.TELEFONDIENSTLICH, neu,
+            m::setTelefondienstlich, anz, monitor);
+        uebernimmTelefon(results, Spalte.TELEFONPRIVAT, neu,
+            m::setTelefonprivat, anz, monitor);
+        uebernimmTelefon(results, Spalte.HANDY, neu, m::setHandy, anz, monitor);
         uebernimmText(results, Spalte.TITEL, neu, m::setTitel);
         uebernimmText(results, Spalte.VERMERK1, neu, m::setVermerk1);
         uebernimmText(results, Spalte.VERMERK2, neu, m::setVermerk2);
@@ -1072,6 +1078,38 @@ public class MitgliederImport implements Importer
     if (!wert.isEmpty() || neu && !spalte.istVorhanden(results))
     {
       feld.setze(wert);
+    }
+  }
+
+  /**
+   * Übernimmt eine Telefonnummer. Wurde sie als Zahl gerundet, fehlen Ziffern.
+   * Dann steht eine Warnung im Protokoll und der alte Wert bleibt stehen.
+   */
+  private static void uebernimmTelefon(ResultSet results, Spalte spalte,
+      boolean neu, TextFeld feld, int zeile, ProgressMonitor monitor)
+      throws SQLException, RemoteException
+  {
+    String wert = lies(results, spalte);
+    if (wert.trim().matches(GERUNDET))
+    {
+      monitor.log("Warnung: Zeile " + zeile + ": " + spalte.getName() + " \""
+          + wert + "\" ist eine gerundete Zahl und wird nicht übernommen. "
+          + "Bitte die Spalte als Text formatieren");
+      return;
+    }
+    uebernimmText(results, spalte, neu, feld);
+  }
+
+  /** Warnt, wenn einer deutschen Postleitzahl die führende Null fehlt. */
+  private static void pruefePlz(String plz, String staat, int zeile,
+      ProgressMonitor monitor)
+  {
+    boolean deutschland = staat == null || staat.isEmpty()
+        || staat.equals(Staat.DE.getKey());
+    if (deutschland && plz.trim().matches("\\d{4}"))
+    {
+      monitor.log("Warnung: Zeile " + zeile + ": plz \"" + plz
+          + "\" hat nur vier Stellen. Fehlt die führende Null?");
     }
   }
 
