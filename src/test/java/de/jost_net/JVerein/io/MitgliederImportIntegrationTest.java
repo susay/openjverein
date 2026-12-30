@@ -427,7 +427,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Angehoeriger;-2;
-        -1;Mustermann;Berta;Vollzahler;"""),
+        -1;Mustermann;Berta;Vollzahler;;"""),
         "Zeile 2: Vollzahler für Id -2 nicht gefunden.");
   }
 
@@ -609,6 +609,37 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         name;vorname;beitragsgruppe;iban
         Mustermann;Anna;Vollzahler;DE02120300000000202052"""),
         "Zeile 2: Ungültige IBAN. Prüfziffer falsch. DE02120300000000202052");
+  }
+
+  // ---- Anzahl der Werte ----
+
+  @Test
+  void zuVieleWerteNennenDieZeile() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe;vermerk1
+        Mustermann;Anna;Vollzahler;"Kasse; Fest"
+        Mustermann;Max;Vollzahler;Kasse; Fest"""),
+        "Zeile 3: 5 Werte statt 4 wie in der Kopfzeile. Enthält eine Zelle "
+            + "ein Semikolon");
+
+    assertEquals(0, anzahlMitglieder());
+  }
+
+  @Test
+  void zuWenigeWerteNennenDieZeile() throws Exception
+  {
+    // Mit der Spalte id fehlte die Zeile früher ohne Meldung im Ergebnis.
+    // Der Zeilenumbruch in Anführungszeichen zählt nicht als eigene Zeile
+    importFehler(csv("""
+        id;name;vorname;beitragsgruppe;vermerk1
+        ;Mustermann;Anna;Vollzahler;"Kasse
+        Fest"
+        ;Mustermann;Max;Vollzahler"""),
+        "Zeile 3: 4 Werte statt 5 wie in der Kopfzeile. Ist die Zeile "
+            + "unvollständig");
+
+    assertEquals(0, anzahlMitglieder());
   }
 
   // ---- Abweichender Zahler ----

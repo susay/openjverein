@@ -21,6 +21,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import jakarta.mail.internet.AddressException;
 
@@ -89,7 +91,7 @@ public class MitgliederImport implements Importer
         boolean showDialog = false;
         String id = null;
         Integer intId = null;
-        while (results.next())
+        while (naechsteZeile(results))
         {
           id = results.getString("id");
           if (id != null && !id.isBlank())
@@ -1431,6 +1433,41 @@ public class MitgliederImport implements Importer
         meldung + " Pflichtspalte fehlt in der Datei: " + feld.getSpalte());
   }
 
+  /**
+   * Geht zur nächsten Zeile der Datei. Passt die Anzahl der Werte nicht zur
+   * Kopfzeile, nennt die Meldung die Zeile und die vermutliche Ursache.
+   */
+  private static boolean naechsteZeile(ResultSet results)
+      throws SQLException, ApplicationException
+  {
+    // Die Kopfzeile zählt im ResultSet nicht mit, in der CSV-Datei schon
+    int zeile = results.getRow() + 2;
+    try
+    {
+      return results.next();
+    }
+    catch (SQLException e)
+    {
+      // So meldet der CSV-Treiber zu viele oder zu wenige Werte
+      Matcher anzahl = Pattern
+          .compile("Columns read: (\\d+) Columns expected: (\\d+)")
+          .matcher(String.valueOf(e.getMessage()));
+      if (!anzahl.find())
+      {
+        throw e;
+      }
+      int werte = Integer.parseInt(anzahl.group(1));
+      int erwartet = Integer.parseInt(anzahl.group(2));
+      throw new ApplicationException("Zeile " + zeile + ": " + werte
+          + " Werte statt " + erwartet + " wie in der Kopfzeile. "
+          + (werte > erwartet
+              ? "Enthält eine Zelle ein Semikolon, muss sie in "
+                  + "Anführungszeichen stehen."
+              : "Ist die Zeile unvollständig oder enthält eine Zelle einen "
+                  + "Zeilenumbruch?"));
+    }
+  }
+
   private static int ganzzahl(String wert, String spalte, int zeile)
       throws ApplicationException
   {
@@ -1583,7 +1620,7 @@ public class MitgliederImport implements Importer
       List<Integer> ohneVollzahler = new ArrayList<>();
       List<Integer> mitVollzahler = new ArrayList<>();
       results.beforeFirst();
-      while (results.next())
+      while (naechsteZeile(results))
       {
         int zeile = results.getRow() + 1;
         String zahlerId = zelle("voll_zahlerid");
