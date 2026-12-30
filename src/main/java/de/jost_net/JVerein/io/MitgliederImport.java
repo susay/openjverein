@@ -135,15 +135,10 @@ public class MitgliederImport implements Importer
       LinkedList<Felddefinition> zusfeldList = new LinkedList<>();
       for (int i = 0; i < felddefinitionIt.size(); i++)
       {
-        try
+        Felddefinition f = (Felddefinition) felddefinitionIt.next();
+        if (hatSpalte(results, "zusatzfeld_" + f.getName()))
         {
-          Felddefinition f = (Felddefinition) felddefinitionIt.next();
-          results.findColumn("zusatzfeld_" + f.getName());
           zusfeldList.add(f);
-        }
-        catch (SQLException e)
-        {
-          // Feld nicht vorhanden
         }
       }
 
@@ -153,15 +148,10 @@ public class MitgliederImport implements Importer
       LinkedList<Eigenschaft> eigenschaftList = new LinkedList<>();
       for (int i = 0; i < eigenschaftenIt.size(); i++)
       {
-        try
+        Eigenschaft e = (Eigenschaft) eigenschaftenIt.next();
+        if (hatSpalte(results, "eigenschaft_" + e.getBezeichnung()))
         {
-          Eigenschaft e = (Eigenschaft) eigenschaftenIt.next();
-          results.findColumn("eigenschaft_" + e.getBezeichnung());
           eigenschaftList.add(e);
-        }
-        catch (SQLException e)
-        {
-          // Eigenschaft nicht vorhanden
         }
       }
 
@@ -171,15 +161,10 @@ public class MitgliederImport implements Importer
       LinkedList<Beitragsgruppe> sekundaerList = new LinkedList<>();
       for (int i = 0; i < beitragsgruppenIt.size(); i++)
       {
-        try
+        Beitragsgruppe bg = (Beitragsgruppe) beitragsgruppenIt.next();
+        if (hatSpalte(results, "sekundaer_" + bg.getBezeichnung()))
         {
-          Beitragsgruppe bg = (Beitragsgruppe) beitragsgruppenIt.next();
-          results.findColumn("sekundaer_" + bg.getBezeichnung());
           sekundaerList.add(bg);
-        }
-        catch (SQLException e)
-        {
-          // Sekundaere Beitragsgruppe nicht vorhanden
         }
       }
 
@@ -204,12 +189,9 @@ public class MitgliederImport implements Importer
         String id = null;
         String tmpId = null;
         Integer integerId = null;
-        try
+        if (Spalte.ID.istVorhanden(results))
         {
           tmpId = Spalte.ID.getString(results);
-        }
-        catch (SQLException ignore)
-        {
         }
 
         try
@@ -238,6 +220,8 @@ public class MitgliederImport implements Importer
               + tmpId + " ist keine gültige Integer Zahl.");
         }
 
+        boolean neu = id == null;
+
         Mitglied m = null;
         try
         {
@@ -249,170 +233,101 @@ public class MitgliederImport implements Importer
           throw new ApplicationException(
               "Zeile " + anz + ": Mitglied mit ID " + id + " nicht vorhanden.");
         }
-        try
-        {
-          String mitgliedstyp = Spalte.ADRESSTYP.getString(results);
-          if (mitgliedstyp != null && mitgliedstyp.length() != 0)
-          {
-            try
-            {
-              Mitgliedstyp mt = (Mitgliedstyp) Einstellungen.getDBService()
-                  .createObject(Mitgliedstyp.class, mitgliedstyp);
-              m.setMitgliedstyp(Long.valueOf(mt.getID()));
-            }
-            catch (ObjectNotFoundException e)
-            {
-              throw new ApplicationException("Zeile " + anz
-                  + ": Adresstyp nicht vorhanden: " + mitgliedstyp);
-            }
-          }
-          else
-            m.setMitgliedstyp(Long.valueOf(Mitgliedstyp.MITGLIED));
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Wenn Adresstyp nicht vorhanden speichern wir es als Mitglied
-            m.setMitgliedstyp(Long.valueOf(Mitgliedstyp.MITGLIED));
-          }
-        }
 
-        try
+        String mitgliedstyp = lies(results, Spalte.ADRESSTYP, neu);
+        if (mitgliedstyp != null)
         {
-          String personenart = Spalte.PERSONENART.getString(results);
-          if (personenart != null && personenart.length() != 0)
+          if (mitgliedstyp.isEmpty())
           {
-            m.setPersonenart(personenart);
+            mitgliedstyp = Mitgliedstyp.MITGLIED;
           }
-          else
-            m.setPersonenart("N");
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Wenn Personenart nicht vorhanden speichern wir es als natürliche
-            // Person
-            m.setPersonenart("N");
-          }
-        }
-
-        try
-        {
-          String adressierungszusatz = Spalte.ADRESSIERUNGSZUSATZ
-              .getString(results);
-          m.setAdressierungszusatz(adressierungszusatz);
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler parameter, ignorieren wir
-            m.setAdressierungszusatz("");
-          }
-        }
-
-        if (m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
-        {
           try
           {
-            String eintritt = Spalte.EINTRITT.getString(results);
-            if (eintritt != null && eintritt.length() != 0)
-            {
-              m.setEintritt(parseDatum(eintritt, Spalte.EINTRITT.getName(), anz,
-                  monitor));
-            }
-            else if ((Boolean) Einstellungen
-                .getEinstellung(Property.EINTRITTSDATUMPFLICHT))
-            {
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Mitglied muss ein Eintrittsdatum haben!"
-                      + Spalte.EINTRITT.getHinweis());
-            }
-
+            Mitgliedstyp mt = (Mitgliedstyp) Einstellungen.getDBService()
+                .createObject(Mitgliedstyp.class, mitgliedstyp);
+            m.setMitgliedstyp(Long.valueOf(mt.getID()));
           }
-          catch (SQLException e)
+          catch (ObjectNotFoundException e)
           {
-            if (id == null && (Boolean) Einstellungen
-                .getEinstellung(Property.EINTRITTSDATUMPFLICHT))
-            {
-              throw spalteFehlt("Mitglied muss ein Eintrittsdatum haben!",
-                  Spalte.EINTRITT);
-            }
+            throw new ApplicationException("Zeile " + anz
+                + ": Adresstyp nicht vorhanden: " + mitgliedstyp);
           }
         }
+        boolean mitglied = m.getMitgliedstyp().getID()
+            .equals(Mitgliedstyp.MITGLIED);
 
-        try
+        String personenart = lies(results, Spalte.PERSONENART, neu);
+        if (personenart != null)
         {
-          String austritt = Spalte.AUSTRITT.getString(results);
-          if (austritt != null && austritt.length() != 0)
-          {
-            Date austrittsdatum = parseDatum(austritt,
-                Spalte.AUSTRITT.getName(), anz, monitor);
-            if (m.getEintritt() != null
-                && austrittsdatum.before(m.getEintritt()))
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Austritt kann nicht vor Eintritt liegen");
-            m.setAustritt(austrittsdatum);
-          }
+          m.setPersonenart(personenart.isEmpty() ? "N" : personenart);
         }
-        catch (SQLException e)
-        {
-          // Optionaler parameter, ignorieren wir
-        }
+        boolean natuerlichePerson = m.getPersonenart().equalsIgnoreCase("n");
 
-        try
+        ersetzeText(results, Spalte.ADRESSIERUNGSZUSATZ, neu,
+            m::setAdressierungszusatz);
+
+        if (mitglied)
         {
-          String anrede = Spalte.ANREDE.getString(results);
-          m.setAnrede(anrede);
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
+          String eintritt = liesPflicht(results, Spalte.EINTRITT, neu,
+              (Boolean) Einstellungen
+                  .getEinstellung(Property.EINTRITTSDATUMPFLICHT),
+              anz, "Mitglied muss ein Eintrittsdatum haben!");
+          if (!eintritt.isEmpty())
           {
-            // Optionaler parameter, ignorieren wir
-            m.setAnrede("");
+            m.setEintritt(
+                parseDatum(eintritt, Spalte.EINTRITT.getName(), anz, monitor));
           }
         }
 
-        try
+        String austritt = lies(results, Spalte.AUSTRITT);
+        if (!austritt.isEmpty())
         {
-          // Beitragsgruppe nur bei Mitgliedern möglich
-          if (m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
+          Date austrittsdatum = parseDatum(austritt, Spalte.AUSTRITT.getName(),
+              anz, monitor);
+          if (m.getEintritt() != null && austrittsdatum.before(m.getEintritt()))
           {
-            String beitragsgruppe = Spalte.BEITRAGSGRUPPE.getString(results);
-            DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
-                .createList(Beitragsgruppe.class);
-            it.addFilter("bezeichnung = ?", beitragsgruppe);
-            it.addFilter("IFNULL(sekundaer, 0) IS FALSE");
-            if (!it.hasNext())
-              throw new ApplicationException("Zeile " + anz
-                  + ": Beitragsgruppe nicht gefunden: " + beitragsgruppe);
-            Beitragsgruppe bg = (Beitragsgruppe) it.next();
-            if (it.hasNext())
-              throw new ApplicationException("Beitragsgruppe mit dem Namen "
-                  + beitragsgruppe + " ist mehrfach vorhanden");
-            m.setBeitragsgruppe(bg);
-            if (bg.getBeitragsArt() != ArtBeitragsart.FAMILIE_ANGEHOERIGER)
-            {
-              m.setVollZahlerID(null);
-            }
+            throw new ApplicationException(
+                "Zeile " + anz + ": Austritt kann nicht vor Eintritt liegen");
+          }
+          m.setAustritt(austrittsdatum);
+        }
+
+        ersetzeText(results, Spalte.ANREDE, neu, m::setAnrede);
+
+        // Beitragsgruppe nur bei Mitgliedern möglich
+        if (mitglied && Spalte.BEITRAGSGRUPPE.istVorhanden(results))
+        {
+          String beitragsgruppe = Spalte.BEITRAGSGRUPPE.getString(results);
+          DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
+              .createList(Beitragsgruppe.class);
+          it.addFilter("bezeichnung = ?", beitragsgruppe);
+          it.addFilter("IFNULL(sekundaer, 0) IS FALSE");
+          if (!it.hasNext())
+          {
+            throw new ApplicationException("Zeile " + anz
+                + ": Beitragsgruppe nicht gefunden: " + beitragsgruppe);
+          }
+          Beitragsgruppe bg = (Beitragsgruppe) it.next();
+          if (it.hasNext())
+          {
+            throw new ApplicationException("Beitragsgruppe mit dem Namen "
+                + beitragsgruppe + " ist mehrfach vorhanden");
+          }
+          m.setBeitragsgruppe(bg);
+          if (bg.getBeitragsArt() != ArtBeitragsart.FAMILIE_ANGEHOERIGER)
+          {
+            m.setVollZahlerID(null);
           }
         }
-        catch (SQLException e)
+        else if (mitglied && neu)
         {
-          if (id == null)
-          {
-            throw spalteFehlt("Beitragsgruppe fehlt.", Spalte.BEITRAGSGRUPPE);
-          }
+          throw spalteFehlt("Beitragsgruppe fehlt.", Spalte.BEITRAGSGRUPPE);
         }
 
         // Vollzahler nur bei Mitgliedern und Beitragsgruppe
         // Familenangehörigen möglich
-        if (m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED)
-            && m.getBeitragsgruppe()
-                .getBeitragsArt() == ArtBeitragsart.FAMILIE_ANGEHOERIGER)
+        if (mitglied && m.getBeitragsgruppe()
+            .getBeitragsArt() == ArtBeitragsart.FAMILIE_ANGEHOERIGER)
         {
           String zahlerId = durchlauf.getVollzahlerId();
           if (zahlerId != null && !zahlerId.isBlank())
@@ -429,7 +344,7 @@ public class MitgliederImport implements Importer
           }
           else
           {
-            if (id == null)
+            if (neu)
             {
               throw new ApplicationException(
                   "Zeile " + anz + ": Vollzahler Id ist nicht gesetzt. ");
@@ -437,687 +352,274 @@ public class MitgliederImport implements Importer
           }
         }
 
-        try
+        if ((Boolean) Einstellungen
+            .getEinstellung(Property.INDIVIDUELLEBEITRAEGE)
+            && Spalte.INDIVIDUELLERBEITRAG.istVorhanden(results))
         {
-          if ((Boolean) Einstellungen
-              .getEinstellung(Property.INDIVIDUELLEBEITRAEGE))
+          String individuellerBeitrag = lies(results,
+              Spalte.INDIVIDUELLERBEITRAG);
+          if (individuellerBeitrag.isBlank())
           {
-            String individuellerBeitrag = Spalte.INDIVIDUELLERBEITRAG
-                .getString(results);
-            if (individuellerBeitrag != null && !individuellerBeitrag.isBlank())
-            {
-              individuellerBeitrag = individuellerBeitrag.replace(",", ".");
-              m.setIndividuellerBeitrag(new BigDecimal(individuellerBeitrag)
-                  .setScale(2, RoundingMode.HALF_UP));
-            }
-            else
-            {
-              m.setIndividuellerBeitrag(null);
-            }
+            m.setIndividuellerBeitrag(null);
+          }
+          else
+          {
+            individuellerBeitrag = individuellerBeitrag.replace(",", ".");
+            m.setIndividuellerBeitrag(new BigDecimal(individuellerBeitrag)
+                .setScale(2, RoundingMode.HALF_UP));
           }
         }
-        catch (SQLException e)
-        {
-          // Optionaler parameter, ignorieren wir
-        }
 
-        try
+        String zahlungsweg = lies(results, Spalte.ZAHLUNGSWEG, neu);
+        if (zahlungsweg != null)
         {
-          String zahlungsweg = Spalte.ZAHLUNGSWEG.getString(results);
-          if (zahlungsweg != null && zahlungsweg.length() != 0)
+          if (zahlungsweg.isEmpty())
           {
-            if (Zahlungsweg.get(ganzzahl(zahlungsweg,
-                Spalte.ZAHLUNGSWEG.getName(), anz)) == null)
+            m.setZahlungsweg(
+                (Integer) Einstellungen.getEinstellung(Property.ZAHLUNGSWEG));
+          }
+          else
+          {
+            int schluessel = ganzzahl(zahlungsweg, Spalte.ZAHLUNGSWEG.getName(),
+                anz);
+            if (Zahlungsweg.get(schluessel) == null)
             {
               throw new ApplicationException(
                   "Zeile " + anz + ": Zahlungsweg ungültig: " + zahlungsweg);
             }
-            m.setZahlungsweg(Integer.parseInt(zahlungsweg));
-          }
-          else
-          {
-            m.setZahlungsweg(
-                (Integer) Einstellungen.getEinstellung(Property.ZAHLUNGSWEG));
+            m.setZahlungsweg(schluessel);
           }
         }
-        catch (SQLException e)
+        boolean lastschrift = m
+            .getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT;
+
+        // Außerhalb des monatlichen Modells gilt immer der Wert aus den
+        // Einstellungen
+        String zahlungsrhythmus = (Integer) Einstellungen.getEinstellung(
+            Property.BEITRAGSMODEL) == Beitragsmodel.MONATLICH12631.getKey()
+                ? lies(results, Spalte.ZAHLUNGSRHYTHMUS, neu)
+                : "";
+        if (zahlungsrhythmus != null)
         {
-          if (id == null)
-          {
-            // Wenn nicht vorhanden Standartwert aus Einstellungen nehmen
-            m.setZahlungsweg(
-                (Integer) Einstellungen.getEinstellung(Property.ZAHLUNGSWEG));
-          }
+          m.setZahlungsrhythmus(zahlungsrhythmus.isEmpty()
+              ? (Integer) Einstellungen.getEinstellung(Property.ZAHLUNGSRHYTMUS)
+              : zahlungsrhythmus(zahlungsrhythmus, anz));
         }
 
-        try
+        String zahlungstermin = (Integer) Einstellungen.getEinstellung(
+            Property.BEITRAGSMODEL) == Beitragsmodel.FLEXIBEL.getKey()
+                ? lies(results, Spalte.ZAHLUNGSTERMIN, neu)
+                : null;
+        if (zahlungstermin != null)
         {
-          if ((Integer) Einstellungen.getEinstellung(
-              Property.BEITRAGSMODEL) == Beitragsmodel.MONATLICH12631.getKey())
+          if (zahlungstermin.isEmpty())
           {
-            String zahlungsrhythmus = Spalte.ZAHLUNGSRHYTHMUS
-                .getString(results);
-            if (zahlungsrhythmus != null && zahlungsrhythmus.length() != 0)
-            {
-              try
-              {
-                if (Zahlungsrhythmus
-                    .get(Integer.parseInt(zahlungsrhythmus)) == null)
-                  throw new ApplicationException("Zeile " + anz
-                      + ": Ungültiger Zahlungsrythmus: " + zahlungsrhythmus);
-                m.setZahlungsrhythmus(Integer.parseInt(zahlungsrhythmus));
-              }
-              catch (NumberFormatException e)
-              {
-                // Eventuell ist es der Text statt der Nummer
-                boolean found = false;
-                for (Zahlungsrhythmus z : Zahlungsrhythmus.getArray())
-                {
-                  if (z.getText().toLowerCase()
-                      .equals(zahlungsrhythmus.toLowerCase()))
-                  {
-                    m.setZahlungsrhythmus(z.getKey());
-                    found = true;
-                  }
-                }
-                if (!found)
-                  throw new ApplicationException("Zeile " + anz
-                      + ": Ungültiger Zahlungsrythmus: " + zahlungsrhythmus);
-              }
-            }
-            else
-            {
-              m.setZahlungsrhythmus((Integer) Einstellungen
-                  .getEinstellung(Property.ZAHLUNGSRHYTMUS));
-            }
-          }
-          else
-            m.setZahlungsrhythmus((Integer) Einstellungen
-                .getEinstellung(Property.ZAHLUNGSRHYTMUS));
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // wenn nicht den Wert aus den Properties als default nehmen
-            m.setZahlungsrhythmus((Integer) Einstellungen
-                .getEinstellung(Property.ZAHLUNGSRHYTMUS));
-          }
-        }
-
-        try
-        {
-          if ((Integer) Einstellungen.getEinstellung(
-              Property.BEITRAGSMODEL) == Beitragsmodel.FLEXIBEL.getKey())
-          {
-            String zahlungstermin = Spalte.ZAHLUNGSTERMIN.getString(results);
-            if (zahlungstermin != null && zahlungstermin.length() != 0)
-            {
-              if (Zahlungstermin.getByKey(ganzzahl(zahlungstermin,
-                  Spalte.ZAHLUNGSTERMIN.getName(), anz)) == null)
-              {
-                throw new ApplicationException("Zeile " + anz
-                    + ": Ungültiger Zahlungstermin: " + zahlungstermin);
-              }
-              m.setZahlungstermin(Integer.parseInt(zahlungstermin));
-            }
-            else
-            {
-              m.setZahlungstermin(Zahlungstermin.MONATLICH.getKey());
-            }
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // wenn nicht vorhanden Monatlich als default nehmen
             m.setZahlungstermin(Zahlungstermin.MONATLICH.getKey());
           }
-        }
-
-        try
-        {
-          String mandatdatum = Spalte.MANDATDATUM.getString(results);
-          if (mandatdatum != null && mandatdatum.length() != 0)
-          {
-            m.setMandatDatum(parseDatum(mandatdatum,
-                Spalte.MANDATDATUM.getName(), anz, monitor));
-          }
-          else if (m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-          {
-            throw new ApplicationException("Zeile " + anz
-                + ": Mandatdatum fehlt" + Spalte.MANDATDATUM.getHinweis());
-          }
-        }
-        catch (SQLException e)
-        {
-          // Nur bei Zahlungsweg Lastschrift pflicht
-          if (id == null && m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-          {
-            throw spalteFehlt("Mandatdatum fehlt.", Spalte.MANDATDATUM);
-          }
-        }
-
-        try
-        {
-          String mandatversion = Spalte.MANDATVERSION.getString(results);
-          if (mandatversion != null && mandatversion.length() != 0)
-          {
-            m.setMandatVersion(
-                ganzzahl(mandatversion, Spalte.MANDATVERSION.getName(), anz));
-          }
           else
           {
-            m.setMandatVersion(0);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            m.setMandatVersion(0);
+            int schluessel = ganzzahl(zahlungstermin,
+                Spalte.ZAHLUNGSTERMIN.getName(), anz);
+            if (Zahlungstermin.getByKey(schluessel) == null)
+            {
+              throw new ApplicationException("Zeile " + anz
+                  + ": Ungültiger Zahlungstermin: " + zahlungstermin);
+            }
+            m.setZahlungstermin(schluessel);
           }
         }
 
-        if ((Integer) Einstellungen.getEinstellung(
-            Property.SEPAMANDATIDSOURCE) == SepaMandatIdSource.INDIVIDUELL
-            || ((Integer) Einstellungen.getEinstellung(
-                Property.SEPAMANDATIDSOURCE) == SepaMandatIdSource.EXTERNE_MITGLIEDSNUMMER)
-                && !m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
+        String mandatdatum = liesPflicht(results, Spalte.MANDATDATUM, neu,
+            lastschrift, anz, "Mandatdatum fehlt");
+        if (!mandatdatum.isEmpty())
+        {
+          m.setMandatDatum(parseDatum(mandatdatum, Spalte.MANDATDATUM.getName(),
+              anz, monitor));
+        }
+
+        String mandatversion = lies(results, Spalte.MANDATVERSION, neu);
+        if (mandatversion != null)
+        {
+          m.setMandatVersion(mandatversion.isEmpty() ? 0
+              : ganzzahl(mandatversion, Spalte.MANDATVERSION.getName(), anz));
+        }
+
+        int mandatIdQuelle = (Integer) Einstellungen
+            .getEinstellung(Property.SEPAMANDATIDSOURCE);
+        if (mandatIdQuelle == SepaMandatIdSource.INDIVIDUELL
+            || mandatIdQuelle == SepaMandatIdSource.EXTERNE_MITGLIEDSNUMMER
+                && !mitglied)
+        {
+          String mandatid = liesPflicht(results, Spalte.MANDATID, neu,
+              lastschrift, anz, "MandatId fehlt");
+          if (!mandatid.isEmpty())
+          {
+            m.setMandatID(mandatid);
+          }
+        }
+
+        String iban = liesPflicht(results, Spalte.IBAN, neu, lastschrift, anz,
+            "IBAN fehlt");
+        if (!iban.isEmpty())
         {
           try
           {
-            String mandatid = Spalte.MANDATID.getString(results);
-            if (mandatid != null && mandatid.length() != 0)
-            {
-              m.setMandatID(mandatid);
-            }
-            else if (m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-            {
-              throw new ApplicationException("Zeile " + anz + ": MandatId fehlt"
-                  + Spalte.MANDATID.getHinweis());
-            }
+            m.setIban(new IBAN(iban.toUpperCase()).getIBAN());
           }
-          catch (SQLException e)
+          catch (SEPAException e)
           {
-            // Nur bei Zahlungsweg Lastschrift pflicht
-            if (id == null
-                && m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-            {
-              throw spalteFehlt("MandatId fehlt.", Spalte.MANDATID);
-            }
-          }
-        }
-
-        try
-        {
-          String iban = Spalte.IBAN.getString(results);
-          if (iban != null && iban.length() != 0)
-          {
-            try
-            {
-              IBAN i = new IBAN(iban.toUpperCase());
-              m.setIban(i.getIBAN());
-            }
-            catch (SEPAException e)
-            {
-              if (e.getFehler() == SEPAException.Fehler.UNGUELTIGES_LAND)
-              {
-                throw new ApplicationException("Zeile " + anz
-                    + ": IBAN Ungültiges Land: " + e.getMessage());
-              }
-              else
-              {
-                throw new ApplicationException(
-                    "Zeile " + anz + ": " + e.getMessage());
-              }
-            }
-          }
-          else if (m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-          {
-            throw new ApplicationException(
-                "Zeile " + anz + ": IBAN fehlt" + Spalte.IBAN.getHinweis());
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            m.setIban("");
-            if (m.getZahlungsweg() == Zahlungsweg.BASISLASTSCHRIFT)
-            {
-              throw spalteFehlt("IBAN fehlt.", Spalte.IBAN);
-            }
-          }
-        }
-
-        try
-        {
-          String bic = Spalte.BIC.getString(results);
-          if (bic != null && bic.length() != 0)
-          {
-            m.setBic(bic);
-          }
-          else
-          {
-            if (m.getBic().isEmpty() && m.getIban() != null
-                && m.getIban().length() > 0)
-            {
-              IBAN i = new IBAN(m.getIban());
-              m.setBic(i.getBIC());
-            }
-          }
-        }
-        catch (SQLException e)
-        {
-          // Optionaler Parameter
-          if (id == null)
-          {
-            m.setBic("");
-            if (m.getBic().isEmpty() && m.getIban() != null
-                && m.getIban().length() != 0)
-            {
-              IBAN i = new IBAN(m.getIban());
-              m.setBic(i.getBIC());
-            }
-          }
-        }
-
-        try
-        {
-          String email = Spalte.EMAIL.getString(results);
-          if (email != null && email.length() != 0)
-          {
-            try
-            {
-              EmailValidator.isValid(email);
-            }
-            catch (AddressException e)
+            if (e.getFehler() == SEPAException.Fehler.UNGUELTIGES_LAND)
             {
               throw new ApplicationException(
-                  "Zeile " + anz + ": Ungültige Email-Adresse: " + email + " : "
-                      + e.getMessage());
+                  "Zeile " + anz + ": IBAN Ungültiges Land: " + e.getMessage());
             }
-            m.setEmail(email);
+            throw new ApplicationException(
+                "Zeile " + anz + ": " + e.getMessage());
           }
         }
-        catch (SQLException e)
+        else if (neu && !Spalte.IBAN.istVorhanden(results))
         {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setEmail("");
-          }
+          m.setIban("");
         }
 
-        if ((Boolean) Einstellungen
-            .getEinstellung(Property.EXTERNEMITGLIEDSNUMMER)
-            && m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
+        uebernimmText(results, Spalte.BIC, neu, m::setBic);
+        // Ohne BIC in der Datei ergänzen wir sie aus der IBAN
+        if ((neu || Spalte.BIC.istVorhanden(results)) && m.getBic().isEmpty()
+            && m.getIban() != null && !m.getIban().isEmpty())
+        {
+          m.setBic(new IBAN(m.getIban()).getBIC());
+        }
+
+        String email = lies(results, Spalte.EMAIL);
+        if (!email.isEmpty())
         {
           try
           {
-            String externemitgliedsnummer = Spalte.EXTERNEMITGLIEDSNUMMER
-                .getString(results);
-            if (externemitgliedsnummer != null
-                && externemitgliedsnummer.length() != 0)
-            {
-              m.setExterneMitgliedsnummer(externemitgliedsnummer);
-            }
-            else
-            {
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Externe Mitgliedsnummer fehlt"
-                      + Spalte.EXTERNEMITGLIEDSNUMMER.getHinweis());
-            }
+            EmailValidator.isValid(email);
           }
-          catch (SQLException e)
-          {
-            throw spalteFehlt("Externe Mitgliedsnummer fehlt.",
-                Spalte.EXTERNEMITGLIEDSNUMMER);
-          }
-        }
-        else
-        {
-          if (id == null)
-          {
-            m.setExterneMitgliedsnummer(null);
-          }
-        }
-
-        try
-        {
-          String geburtsdatum = Spalte.GEBURTSDATUM.getString(results);
-          if (geburtsdatum != null && geburtsdatum.length() != 0)
-          {
-            Date geburt = parseDatum(geburtsdatum,
-                Spalte.GEBURTSDATUM.getName(), anz, monitor);
-            if (geburt.after(new Date()))
-            {
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Geburtsdatum liegt in der Zukunft");
-            }
-            m.setGeburtsdatum(geburt);
-          }
-          else if (((Boolean) Einstellungen
-              .getEinstellung(Property.GEBURTSDATUMPFLICHT)
-              && m.getPersonenart().equalsIgnoreCase("n")
-              && m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
-              || ((Boolean) Einstellungen
-                  .getEinstellung(Property.NICHTMITGLIEDGEBURTSDATUMPFLICHT)
-                  && m.getPersonenart().equalsIgnoreCase("n") && !m
-                      .getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED)))
-          {
-            throw new ApplicationException("Zeile " + anz
-                + ": Geburtsdatum fehlt" + Spalte.GEBURTSDATUM.getHinweis());
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null
-              && ((Boolean) Einstellungen
-                  .getEinstellung(Property.GEBURTSDATUMPFLICHT)
-                  && m.getPersonenart().equalsIgnoreCase("n")
-                  && m.getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED))
-              || ((Boolean) Einstellungen
-                  .getEinstellung(Property.NICHTMITGLIEDGEBURTSDATUMPFLICHT)
-                  && m.getPersonenart().equalsIgnoreCase("n") && !m
-                      .getMitgliedstyp().getID().equals(Mitgliedstyp.MITGLIED)))
-          {
-            throw spalteFehlt("Geburtsdatum fehlt.", Spalte.GEBURTSDATUM);
-          }
-        }
-
-        try
-        {
-          String geschlecht = Spalte.GESCHLECHT.getString(results);
-          if (geschlecht != null && geschlecht.length() != 0)
-          {
-            if (!geschlecht.toLowerCase().equals("m")
-                && !geschlecht.toLowerCase().equals("w")
-                && !geschlecht.toLowerCase().equals("o"))
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Ungültiges Geschlecht: " + geschlecht);
-            m.setGeschlecht(geschlecht.toLowerCase());
-          }
-          else
-            m.setGeschlecht("o");
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            m.setGeschlecht("o");
-          }
-        }
-
-        try
-        {
-          String ktoiname = Spalte.KONTOINHABER.getString(results);
-          if (ktoiname != null && ktoiname.length() != 0)
-          {
-            m.setKontoinhaber(ktoiname);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setKontoinhaber("");
-          }
-        }
-
-        try
-        {
-          String kuendigung = Spalte.KUENDIGUNG.getString(results);
-          if (kuendigung != null && kuendigung.length() != 0)
-          {
-            Date datum = datumOderWarnung(kuendigung,
-                Spalte.KUENDIGUNG.getName(), anz, monitor);
-            if (datum != null)
-            {
-              m.setKuendigung(datum);
-            }
-          }
-        }
-        catch (SQLException e)
-        {
-          // Optionaler Parameter
-        }
-
-        try
-        {
-          String sterbetag = Spalte.STERBETAG.getString(results);
-          if (sterbetag != null && sterbetag.length() != 0)
-          {
-            Date datum = datumOderWarnung(sterbetag, Spalte.STERBETAG.getName(),
-                anz, monitor);
-            if (datum != null)
-            {
-              m.setSterbetag(datum);
-            }
-          }
-        }
-        catch (SQLException e)
-        {
-          // Optionaler Parameter
-        }
-
-        try
-        {
-          String name = Spalte.NAME.getString(results);
-          if (name != null && name.length() != 0)
-          {
-            m.setName(name);
-          }
-          else
+          catch (AddressException e)
           {
             throw new ApplicationException(
-                "Zeile " + anz + ": Name fehlt" + Spalte.NAME.getHinweis());
+                "Zeile " + anz + ": Ungültige Email-Adresse: " + email + " : "
+                    + e.getMessage());
           }
         }
-        catch (SQLException e)
+        uebernimmText(results, Spalte.EMAIL, neu, m::setEmail);
+
+        if (mitglied && (Boolean) Einstellungen
+            .getEinstellung(Property.EXTERNEMITGLIEDSNUMMER))
         {
-          if (id == null)
+          // Die Spalte ist auch beim Ändern eines Mitglieds Pflicht
+          m.setExterneMitgliedsnummer(
+              liesPflicht(results, Spalte.EXTERNEMITGLIEDSNUMMER, true, true,
+                  anz, "Externe Mitgliedsnummer fehlt"));
+        }
+        else if (neu)
+        {
+          m.setExterneMitgliedsnummer(null);
+        }
+
+        // Bei Nicht-Mitgliedern ist die Spalte auch beim Ändern Pflicht
+        String geburtsdatum = liesPflicht(results, Spalte.GEBURTSDATUM,
+            neu || !mitglied,
+            natuerlichePerson && (Boolean) Einstellungen
+                .getEinstellung(mitglied ? Property.GEBURTSDATUMPFLICHT
+                    : Property.NICHTMITGLIEDGEBURTSDATUMPFLICHT),
+            anz, "Geburtsdatum fehlt");
+        if (!geburtsdatum.isEmpty())
+        {
+          Date geburt = parseDatum(geburtsdatum, Spalte.GEBURTSDATUM.getName(),
+              anz, monitor);
+          if (geburt.after(new Date()))
           {
-            throw spalteFehlt("Name fehlt.", Spalte.NAME);
+            throw new ApplicationException(
+                "Zeile " + anz + ": Geburtsdatum liegt in der Zukunft");
+          }
+          m.setGeburtsdatum(geburt);
+        }
+
+        String geschlecht = lies(results, Spalte.GESCHLECHT, neu);
+        if (geschlecht != null)
+        {
+          if (!geschlecht.isEmpty() && !geschlecht.equalsIgnoreCase("m")
+              && !geschlecht.equalsIgnoreCase("w")
+              && !geschlecht.equalsIgnoreCase("o"))
+          {
+            throw new ApplicationException(
+                "Zeile " + anz + ": Ungültiges Geschlecht: " + geschlecht);
+          }
+          m.setGeschlecht(
+              geschlecht.isEmpty() ? "o" : geschlecht.toLowerCase());
+        }
+
+        uebernimmText(results, Spalte.KONTOINHABER, neu, m::setKontoinhaber);
+
+        String kuendigung = lies(results, Spalte.KUENDIGUNG);
+        if (!kuendigung.isEmpty())
+        {
+          Date datum = datumOderWarnung(kuendigung, Spalte.KUENDIGUNG.getName(),
+              anz, monitor);
+          if (datum != null)
+          {
+            m.setKuendigung(datum);
           }
         }
 
-        try
+        String sterbetag = lies(results, Spalte.STERBETAG);
+        if (!sterbetag.isEmpty())
         {
-          String ort = Spalte.ORT.getString(results);
-          m.setOrt(ort);
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
+          Date datum = datumOderWarnung(sterbetag, Spalte.STERBETAG.getName(),
+              anz, monitor);
+          if (datum != null)
           {
-            // Optionaler Parameter
-            m.setOrt("");
+            m.setSterbetag(datum);
           }
         }
 
-        try
+        String name = liesPflicht(results, Spalte.NAME, neu, true, anz,
+            "Name fehlt");
+        if (!name.isEmpty())
         {
-          String plz = Spalte.PLZ.getString(results);
-          m.setPlz(plz);
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setPlz("");
-          }
+          m.setName(name);
         }
 
-        try
+        ersetzeText(results, Spalte.ORT, neu, m::setOrt);
+        ersetzeText(results, Spalte.PLZ, neu, m::setPlz);
+
+        String staat = lies(results, Spalte.STAAT);
+        if (!staat.isEmpty())
         {
-          String staat = Spalte.STAAT.getString(results);
-          if (staat != null && staat.length() != 0)
+          Staat gefunden = Staat.getByKey(staat.toUpperCase());
+          if (gefunden == null)
           {
-            if (Staat.getByKey(staat.toUpperCase()) != null)
-            {
-              m.setStaat(staat.toUpperCase());
-            }
-            else if (Staat.getByText(staat.toUpperCase()) != null)
-            {
-              m.setStaat(Staat.getByText(staat.toUpperCase()).getKey());
-            }
-            else
-            {
-              throw new ApplicationException(
-                  "Zeile " + anz + ": Staat nicht erkannt: " + staat);
-            }
+            gefunden = Staat.getByText(staat.toUpperCase());
           }
+          if (gefunden == null)
+          {
+            throw new ApplicationException(
+                "Zeile " + anz + ": Staat nicht erkannt: " + staat);
+          }
+          m.setStaat(gefunden.getKey());
         }
-        catch (SQLException e)
+        else if (neu && !Spalte.STAAT.istVorhanden(results))
         {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setStaat("");
-          }
+          m.setStaat("");
         }
 
-        try
-        {
-          String strasse = Spalte.STRASSE.getString(results);
-          m.setStrasse(strasse);
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setStrasse("");
-          }
-        }
+        ersetzeText(results, Spalte.STRASSE, neu, m::setStrasse);
+        uebernimmText(results, Spalte.TELEFONDIENSTLICH, neu,
+            m::setTelefondienstlich);
+        uebernimmText(results, Spalte.TELEFONPRIVAT, neu, m::setTelefonprivat);
+        uebernimmText(results, Spalte.HANDY, neu, m::setHandy);
+        uebernimmText(results, Spalte.TITEL, neu, m::setTitel);
+        uebernimmText(results, Spalte.VERMERK1, neu, m::setVermerk1);
+        uebernimmText(results, Spalte.VERMERK2, neu, m::setVermerk2);
 
-        try
+        String vorname = liesPflicht(results, Spalte.VORNAME, neu,
+            natuerlichePerson, anz, "Vorname fehlt");
+        if (!vorname.isEmpty())
         {
-          String telefondienstlich = Spalte.TELEFONDIENSTLICH
-              .getString(results);
-          if (telefondienstlich != null && telefondienstlich.length() != 0)
-          {
-            m.setTelefondienstlich(telefondienstlich);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setTelefondienstlich("");
-          }
-        }
-
-        try
-        {
-          String telefonprivat = Spalte.TELEFONPRIVAT.getString(results);
-          if (telefonprivat != null && telefonprivat.length() != 0)
-          {
-            m.setTelefonprivat(telefonprivat);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setTelefonprivat("");
-          }
-        }
-
-        try
-        {
-          String handy = Spalte.HANDY.getString(results);
-          if (handy != null && handy.length() != 0)
-          {
-            m.setHandy(handy);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setHandy("");
-          }
-        }
-
-        try
-        {
-          String titel = Spalte.TITEL.getString(results);
-          if (titel != null && titel.length() != 0)
-          {
-            m.setTitel(titel);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setTitel("");
-          }
-        }
-
-        try
-        {
-          String vermerk1 = Spalte.VERMERK1.getString(results);
-          if (vermerk1 != null && vermerk1.length() != 0)
-          {
-            m.setVermerk1(vermerk1);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setVermerk1("");
-          }
-        }
-
-        try
-        {
-          String vermerk2 = Spalte.VERMERK2.getString(results);
-          if (vermerk2 != null && vermerk2.length() != 0)
-          {
-            m.setVermerk2(vermerk2);
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null)
-          {
-            // Optionaler Parameter
-            m.setVermerk2("");
-          }
-        }
-
-        try
-        {
-          String vorname = Spalte.VORNAME.getString(results);
-          if (vorname != null && vorname.length() != 0)
-          {
-            m.setVorname(vorname);
-          }
-          else if (m.getPersonenart().equalsIgnoreCase("n"))
-          {
-            throw new ApplicationException("Zeile " + anz + ": Vorname fehlt"
-                + Spalte.VORNAME.getHinweis());
-          }
-        }
-        catch (SQLException e)
-        {
-          if (id == null && m.getPersonenart().equalsIgnoreCase("n"))
-          {
-            throw spalteFehlt("Vorname fehlt.", Spalte.VORNAME);
-          }
+          m.setVorname(vorname);
         }
 
         // Eigenschaften prüfen
@@ -1462,6 +964,11 @@ public class MitgliederImport implements Importer
       return name().toLowerCase(Locale.ROOT);
     }
 
+    boolean istVorhanden(ResultSet results)
+    {
+      return hatSpalte(results, getName());
+    }
+
     /** Inhalt der Spalte in der aktuellen Zeile. */
     String getString(ResultSet results) throws SQLException
     {
@@ -1476,6 +983,122 @@ public class MitgliederImport implements Importer
     {
       return hinweis == null ? "" : " (" + hinweis + ")";
     }
+  }
+
+  @FunctionalInterface
+  private interface TextFeld
+  {
+    void setze(String text) throws RemoteException;
+  }
+
+  private static boolean hatSpalte(ResultSet results, String spalte)
+  {
+    try
+    {
+      results.findColumn(spalte);
+      return true;
+    }
+    catch (SQLException e)
+    {
+      return false;
+    }
+  }
+
+  /** Inhalt der Zelle, leer wenn die Spalte fehlt. */
+  private static String lies(ResultSet results, Spalte spalte)
+      throws SQLException
+  {
+    if (!spalte.istVorhanden(results))
+    {
+      return "";
+    }
+    String wert = spalte.getString(results);
+    return wert == null ? "" : wert;
+  }
+
+  /**
+   * Inhalt der Zelle für Felder mit einem Standardwert. Leer heißt
+   * Standardwert, null heißt nichts ändern: So bleibt bei einem vorhandenen
+   * Mitglied der alte Wert, wenn die Spalte in der Datei fehlt.
+   */
+  private static String lies(ResultSet results, Spalte spalte, boolean neu)
+      throws SQLException
+  {
+    return neu || spalte.istVorhanden(results) ? lies(results, spalte) : null;
+  }
+
+  /**
+   * Inhalt der Zelle für Felder, die Pflicht sein können. Eine leere Zelle ist
+   * dann immer ein Fehler, eine fehlende Spalte nur bei neuen Mitgliedern.
+   */
+  private static String liesPflicht(ResultSet results, Spalte spalte,
+      boolean neu, boolean pflicht, int zeile, String meldung)
+      throws SQLException, ApplicationException
+  {
+    String wert = lies(results, spalte);
+    if (!pflicht || !wert.isEmpty())
+    {
+      return wert;
+    }
+    if (spalte.istVorhanden(results))
+    {
+      throw new ApplicationException(
+          "Zeile " + zeile + ": " + meldung + spalte.getHinweis());
+    }
+    if (neu)
+    {
+      throw spalteFehlt(meldung.endsWith("!") ? meldung : meldung + ".",
+          spalte);
+    }
+    return wert;
+  }
+
+  /** Übernimmt einen Text, eine leere Zelle löscht den alten Wert. */
+  private static void ersetzeText(ResultSet results, Spalte spalte, boolean neu,
+      TextFeld feld) throws SQLException, RemoteException
+  {
+    String wert = lies(results, spalte, neu);
+    if (wert != null)
+    {
+      feld.setze(wert);
+    }
+  }
+
+  /** Übernimmt einen Text, eine leere Zelle lässt den alten Wert stehen. */
+  private static void uebernimmText(ResultSet results, Spalte spalte,
+      boolean neu, TextFeld feld) throws SQLException, RemoteException
+  {
+    String wert = lies(results, spalte);
+    if (!wert.isEmpty() || neu && !spalte.istVorhanden(results))
+    {
+      feld.setze(wert);
+    }
+  }
+
+  /** Liest den Zahlungsrhythmus, erlaubt sind die Nummer und der Text. */
+  private static int zahlungsrhythmus(String wert, int zeile)
+      throws ApplicationException
+  {
+    try
+    {
+      int schluessel = Integer.parseInt(wert);
+      if (Zahlungsrhythmus.get(schluessel) != null)
+      {
+        return schluessel;
+      }
+    }
+    catch (NumberFormatException e)
+    {
+      for (Zahlungsrhythmus z : Zahlungsrhythmus.getArray())
+      {
+        if (z.getText().equalsIgnoreCase(wert))
+        {
+          return z.getKey();
+        }
+      }
+    }
+    throw new ApplicationException(
+        "Zeile " + zeile + ": Ungültiger Zahlungsrythmus: " + wert);
   }
 
   private static ApplicationException spalteFehlt(String meldung, Spalte spalte)
