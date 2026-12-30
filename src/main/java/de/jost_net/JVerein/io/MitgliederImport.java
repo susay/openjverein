@@ -1113,6 +1113,11 @@ public class MitgliederImport implements Importer
           }
         }
 
+        if (id == null)
+        {
+          warneVorDoppelten(m, anz, durchlauf, monitor);
+        }
+
         // Eigenschaften prüfen
         try
         {
@@ -1542,6 +1547,19 @@ public class MitgliederImport implements Importer
       return zeilenIds.get(zeile);
     }
 
+    /** Zeile, aus der das Mitglied entstanden ist, sonst null. */
+    Integer getZeile(String echteId)
+    {
+      for (Map.Entry<Integer, String> eintrag : zeilenIds.entrySet())
+      {
+        if (eintrag.getValue().equals(echteId))
+        {
+          return eintrag.getKey();
+        }
+      }
+      return null;
+    }
+
     /** Echte Id zu einer lokalen Id oder null, wenn sie nicht vorkommt. */
     String getEchteId(int lokaleId)
     {
@@ -1700,6 +1718,36 @@ public class MitgliederImport implements Importer
       }
       return zahlerId;
     }
+  }
+
+  /**
+   * Warnt, wenn es ein neues Mitglied mit demselben Namen und Geburtsdatum
+   * schon gibt. Ohne Geburtsdatum wäre das zu unsicher.
+   */
+  private static void warneVorDoppelten(Mitglied m, int zeile,
+      ZeilenDurchlauf durchlauf, ProgressMonitor monitor) throws RemoteException
+  {
+    if (m.getGeburtsdatum() == null || m.getVorname() == null)
+    {
+      return;
+    }
+    DBIterator<Mitglied> it = Einstellungen.getDBService()
+        .createList(Mitglied.class);
+    it.addFilter("lower(name) = ?", m.getName().toLowerCase());
+    it.addFilter("lower(vorname) = ?", m.getVorname().toLowerCase());
+    it.addFilter("geburtsdatum = ?",
+        new java.sql.Date(m.getGeburtsdatum().getTime()));
+    if (!it.hasNext())
+    {
+      return;
+    }
+    String vorhandeneId = it.next().getID();
+    Integer andereZeile = durchlauf.getZeile(vorhandeneId);
+    monitor.log(
+        "Warnung: Zeile " + zeile + ": " + Adressaufbereitung.getNameVorname(m)
+            + " wird doppelt angelegt. Name und Geburtsdatum sind gleich wie "
+            + (andereZeile == null ? "beim Mitglied mit der id " + vorhandeneId
+                : "in Zeile " + andereZeile));
   }
 
   /**

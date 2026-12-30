@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -809,6 +810,58 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     Mitglied paul = getMitgliedMitVorname("Paul");
     assertNotNull(paul);
     assertEquals("Alt", paul.getName());
+  }
+
+  // ---- Doppelte Mitglieder ----
+
+  @Test
+  void schonVorhandenesMitgliedWirdGemeldet() throws Exception
+  {
+    File file = csv("""
+        name;vorname;beitragsgruppe;geburtsdatum
+        Müßig;Änne;Vollzahler;01.02.1980""");
+    importieren(file);
+    String id = getMitgliedMitVorname("Änne").getID();
+    verify(monitor, never()).log(anyString());
+
+    importieren(file);
+
+    assertEquals(2, anzahlMitglieder());
+    verify(monitor).log("Warnung: Zeile 2: Müßig, Änne wird doppelt angelegt. "
+        + "Name und Geburtsdatum sind gleich wie beim Mitglied mit der id "
+        + id);
+  }
+
+  @Test
+  void doppelteZeileInDerDateiWirdGemeldet() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;geburtsdatum
+        Mustermann;Anna;Vollzahler;01.02.1980
+        Mustermann;Max;Vollzahler;01.02.1980
+        MUSTERMANN;anna;Vollzahler;01.02.1980"""));
+
+    assertEquals(3, anzahlMitglieder());
+    verify(monitor).log("Warnung: Zeile 4: MUSTERMANN, anna wird doppelt "
+        + "angelegt. Name und Geburtsdatum sind gleich wie in Zeile 2");
+    verify(monitor, times(1)).log(anyString());
+  }
+
+  @Test
+  void aenderungUndFehlendesGeburtsdatumWarnenNicht() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;geburtsdatum
+        Mustermann;Anna;Vollzahler;01.02.1980
+        Mustermann;Max;Vollzahler;
+        Mustermann;Max;Vollzahler;"""));
+    String id = getMitgliedMitVorname("Anna").getID();
+
+    importieren(csv("id;name;vorname;geburtsdatum",
+        id + ";Mustermann;Anna;01.02.1980"));
+
+    assertEquals(3, anzahlMitglieder());
+    verify(monitor, never()).log(anyString());
   }
 
   // ---- Weitere Einstellungen und Regressionen ----
