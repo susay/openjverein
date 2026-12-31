@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,6 +25,8 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
 
@@ -36,11 +39,13 @@ import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
+import de.jost_net.JVerein.keys.Zahlungsrhythmus;
 import de.jost_net.JVerein.keys.Zahlungsweg;
 import de.jost_net.JVerein.rmi.Beitragsgruppe;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.Mitgliedstyp;
 import de.jost_net.JVerein.server.AbstractH2Test;
+import de.jost_net.JVerein.util.Datum;
 import de.willuhn.datasource.rmi.DBIterator;
 import de.willuhn.jameica.gui.dialogs.YesNoDialog;
 import de.willuhn.jameica.system.OperationCanceledException;
@@ -308,6 +313,65 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     verify(monitor, never()).log(anyString());
   }
 
+  @ParameterizedTest
+  @CsvSource({ "eintritt,31.02.2020", "austritt,31.02.20",
+      "geburtsdatum,31.02.1980", "geburtsdatum,29.02.85",
+      "mandatdatum,2020-01-01", "zusatzfeld_frist,29.02.2027" })
+  void falschesDatumBrichtImportAb(String spalte, String wert) throws Exception
+  {
+    createFelddefinition("frist", Datentyp.DATUM);
+
+    importFehler(
+        csv("name;vorname;beitragsgruppe;" + spalte
+            + "\nMustermann;Anna;Vollzahler;" + wert),
+        "Zeile 2, Spalte " + spalte + " (D), Wert \"" + wert + "\": ");
+
+    assertEquals(0, anzahlMitglieder());
+  }
+
+  @Test
+  void ungueltigeKuendigungUndSterbetagWarnenNur() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;kuendigung;sterbetag
+        Mustermann;Anna;Vollzahler;bald;32.01.2020"""));
+
+    Mitglied anna = getMitgliedMitVorname("Anna");
+    assertNull(anna.getKuendigung());
+    assertNull(anna.getSterbetag());
+    verify(monitor).log(contains("Zeile 2, Spalte kuendigung (D), Wert "
+        + "\"bald\": Das ist kein gültiges Datum"));
+    verify(monitor).log(contains("Zeile 2, Spalte sterbetag (E), Wert "
+        + "\"32.01.2020\": Das ist kein gültiges Datum"));
+  }
+
+  @Test
+  void ungueltigeKuendigungLaesstDenAltenWertStehen() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;kuendigung
+        Mustermann;Anna;Vollzahler;01.02.2026"""));
+    importieren(csv("id;kuendigung\n" + getMitgliedMitVorname("Anna").getID()
+        + ";bald"));
+
+    assertEquals(Datum.toDate("01.02.2026"),
+        getMitgliedMitVorname("Anna").getKuendigung());
+  }
+
+  @Test
+  void zweistelligesJahrWirdErgaenztUndGemeldet() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe;geburtsdatum;eintritt
+        Mustermann;Anna;Vollzahler;01.02.85;01.03.2015"""));
+
+    assertEquals(Datum.toDate("01.02.1985"),
+        getMitgliedMitVorname("Anna").getGeburtsdatum());
+    verify(monitor).log("Hinweis: Zeile 2, Spalte geburtsdatum (D), Wert "
+        + "\"01.02.85\": Das Jahr hat nur zwei Stellen. Übernommen wird "
+        + "01.02.1985.");
+  }
+
   // ---- Reihenfolge und lokale Verweise ----
 
   @Test
@@ -327,6 +391,29 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     assertNotNull(anna, "Angehöriger wurde nicht importiert");
     assertEquals(Long.valueOf(max.getID()), anna.getVollZahlerID());
     verify(monitor, never()).log(anyString());
+  }
+
+  @Test
+  void leereZeilenWerdenUebersprungen() throws Exception
+  {
+    importieren(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Vollzahler
+        ;;
+        Mustermann;Max;Vollzahler
+        ; ;"""));
+
+    assertEquals(2, anzahlMitglieder());
+    verify(monitor, never()).log(anyString());
+  }
+
+  @Test
+  void leereZeileVerschiebtDieZeilennummerNicht() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe
+        ;;
+        Mustermann;;Vollzahler"""), "Zeile 3, Spalte vorname (B): Die Zelle ist leer");
   }
 
   @Test
@@ -630,6 +717,56 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     assertEquals(vorher, anzahlMitglieder());
   }
 
+  // ---- Spaltennamen in Meldungen ----
+
+  @Test
+  void fehlendeSpalteWirdBeimNamenGenannt() throws Exception
+  {
+    importFehler(csv("""
+        name;beitragsgruppe
+        Mustermann;Vollzahler"""),
+        "Zeile 1, Spalte vorname: Diese Spalte fehlt in der Datei");
+  }
+
+  @Test
+  void fehlendesEintrittsdatumNenntSpalteUndPflicht() throws Exception
+  {
+    Einstellungen.setEinstellung(Property.EINTRITTSDATUMPFLICHT, true);
+    importFehler(csv("""
+        name;vorname;beitragsgruppe
+        Mustermann;Anna;Vollzahler"""),
+        "Zeile 1, Spalte eintritt: Diese Spalte fehlt in der Datei");
+  }
+
+  @Test
+  void leereZelleNenntDasPflichtfeld() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe;zahlungsweg;mandatdatum;iban
+        Mustermann;Anna;Vollzahler;1;01.01.2020;"""),
+        "Zeile 2, Spalte iban (F): Die Zelle ist leer");
+  }
+
+  @Test
+  void textStattZahlNenntZeileUndSpalte() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe;zahlungsweg
+        Mustermann;Anna;Vollzahler;Lastschrift"""),
+        "Zeile 2, Spalte zahlungsweg (D), Wert \"Lastschrift\": Hier muss "
+            + "eine Nummer stehen");
+  }
+
+  @Test
+  void falscheIbanNenntDieZeile() throws Exception
+  {
+    importFehler(csv("""
+        name;vorname;beitragsgruppe;iban
+        Mustermann;Anna;Vollzahler;DE02120300000000202052"""),
+        "Zeile 2, Spalte iban (D), Wert \"DE02120300000000202052\": Die "
+            + "IBAN ist ungültig");
+  }
+
   // ---- Abweichender Zahler ----
 
   @Test
@@ -851,6 +988,37 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     verify(monitor, never()).log(anyString());
   }
 
+  @Test
+  void leererIndividuellerBeitragWirdImportiert() throws Exception
+  {
+    Einstellungen.setEinstellung(Property.INDIVIDUELLEBEITRAEGE, true);
+
+    importieren(csv("""
+        name;vorname;beitragsgruppe;individuellerbeitrag
+        Mustermann;Anna;Vollzahler;
+        Mustermann;Max;Vollzahler;12,50"""));
+
+    assertNull(getMitgliedMitVorname("Anna").getIndividuellerBeitrag());
+    assertEquals(0, new BigDecimal("12.50")
+        .compareTo(getMitgliedMitVorname("Max").getIndividuellerBeitrag()));
+    verify(monitor, never()).log(anyString());
+  }
+
+  @Test
+  void zahlungsrhythmusKannTextSein() throws Exception
+  {
+    Einstellungen.setEinstellung(Property.BEITRAGSMODEL,
+        Beitragsmodel.MONATLICH12631.getKey());
+
+    importieren(csv("""
+        name;vorname;beitragsgruppe;zahlungsrhythmus
+        Mustermann;Anna;Vollzahler;Monatlich"""));
+
+    assertEquals(Zahlungsrhythmus.MONATLICH,
+        getMitgliedMitVorname("Anna").getZahlungsrhythmus().getKey());
+    verify(monitor, never()).log(anyString());
+  }
+
   // ---- Eigenschaften ----
 
   @Test
@@ -975,6 +1143,25 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
 
     assertEquals(0, anzahlEigenschaften(anna, eigenschaft));
     verify(monitor, never()).log(anyString());
+  }
+
+  // ---- Unbekannte Spalten ----
+
+  @Test
+  void unbekannteSpaltenWerdenGenannt() throws Exception
+  {
+    createFelddefinition("zusatz", Datentyp.ZEICHENFOLGE);
+
+    importieren(csv("""
+        Name;vorname;beitragsgruppe;e-mail;zusatzfeld_zusatz;zusatzfeld_fehlt
+        Mustermann;Anna;Vollzahler;anna@example.org;a;b"""));
+
+    assertEquals(1, anzahlMitglieder());
+    verify(monitor).log(contains("Zeile 1, Spalte e-mail (D): "
+        + "Diese Spalte kennt der Import nicht"));
+    verify(monitor).log(contains("Zeile 1, Spalte zusatzfeld_fehlt (F): "
+        + "Diese Spalte kennt der Import nicht"));
+    verify(monitor, times(2)).log(anyString());
   }
 
   // ---- Zusatzfelder ----
