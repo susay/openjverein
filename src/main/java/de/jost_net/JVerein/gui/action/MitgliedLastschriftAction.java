@@ -24,7 +24,7 @@ import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.gui.control.AbrechnungSEPAControl;
 import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.rmi.Mitglied;
 import de.jost_net.JVerein.rmi.Mitgliedstyp;
 import de.willuhn.jameica.gui.Action;
@@ -41,7 +41,7 @@ public class MitgliedLastschriftAction implements Action
   @Override
   public void handleAction(Object context) throws ApplicationException
   {
-    Schreibrecht.ZAHLUNGEN.pruefe();
+    Schreibschutz.pruefe();
     if (context == null || !(context instanceof Mitglied))
     {
       throw new ApplicationException("Kein Mitglied ausgewählt");

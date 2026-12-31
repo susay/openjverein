@@ -20,7 +20,7 @@ import java.rmi.RemoteException;
 
 import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.keys.Kontoart;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.rmi.Zusatzbetrag;
 import de.willuhn.util.ApplicationException;
 
@@ -36,8 +36,7 @@ public class SteuerUtil
       throws RemoteException, ApplicationException
   {
     // Die SQL-Updates laufen an der Prüfung in den DB-Objekten vorbei
-    Schreibrecht.BUCHHALTUNG.pruefe();
-    Schreibrecht.BEITRAGSDATEN.pruefe();
+    Schreibschutz.pruefe();
     // Nur Buchungen auf Geldkonten können Steuern haben
     // Buchungen
     String sql = "update buchung "

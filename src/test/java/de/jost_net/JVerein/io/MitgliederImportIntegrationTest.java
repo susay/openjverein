@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +34,7 @@ import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog.NeueGruppe;
+import de.jost_net.JVerein.gui.dialogs.ImportMeldungenDialog;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
@@ -62,6 +64,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
 
   private boolean dialogAntwort = true;
 
+  private MockedConstruction<ImportMeldungenDialog> hinweisDialoge;
+
   private MockedConstruction<BeitragsgruppenAnlegenDialog> gruppenDialoge;
 
   /** Eingabe im Dialog für fehlende Beitragsgruppen, null = abbrechen */
@@ -80,6 +84,9 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     dialoge = Mockito.mockConstruction(YesNoDialog.class,
         (dialog, context) -> when(dialog.open())
             .thenAnswer(invocation -> dialogAntwort));
+
+    hinweisDialoge = Mockito.mockConstruction(ImportMeldungenDialog.class,
+        (dialog, context) -> when(dialog.open()).thenReturn(true));
 
     gruppenDialoge = Mockito.mockConstruction(
         BeitragsgruppenAnlegenDialog.class,
@@ -112,6 +119,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
       dialoge.close();
     if (gruppenDialoge != null)
       gruppenDialoge.close();
+    if (hinweisDialoge != null)
+      hinweisDialoge.close();
   }
 
   private boolean beantworte(List<?> gruppen) throws Exception
@@ -138,7 +147,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
   {
     ApplicationException e = assertThrows(ApplicationException.class,
         () -> importieren(file));
-    assertTrue(e.getMessage().startsWith("Import abgebrochen: " + meldung),
+    assertTrue(e.getMessage().startsWith("Import abgebrochen")
+        && e.getMessage().contains(": " + meldung),
         e.getMessage());
   }
 
@@ -314,7 +324,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(
         csv("name;vorname;beitragsgruppe;" + spalte
             + "\nMustermann;Anna;Vollzahler;" + wert),
-        "Zeile 2: Ungültiges Datumsformat für " + spalte + ": " + wert);
+        "Zeile 2, Spalte " + spalte + " (D), Wert \"" + wert + "\": ");
 
     assertEquals(0, anzahlMitglieder());
   }
@@ -329,10 +339,10 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     Mitglied anna = getMitgliedMitVorname("Anna");
     assertNull(anna.getKuendigung());
     assertNull(anna.getSterbetag());
-    verify(monitor).log("Warnung: Zeile 2: kuendigung \"bald\" ist kein "
-        + "gültiges Datum und wird nicht übernommen");
-    verify(monitor).log("Warnung: Zeile 2: sterbetag \"32.01.2020\" ist kein "
-        + "gültiges Datum und wird nicht übernommen");
+    verify(monitor).log(contains("Zeile 2, Spalte kuendigung (D), Wert "
+        + "\"bald\": Das ist kein gültiges Datum"));
+    verify(monitor).log(contains("Zeile 2, Spalte sterbetag (E), Wert "
+        + "\"32.01.2020\": Das ist kein gültiges Datum"));
   }
 
   @Test
@@ -357,8 +367,9 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
 
     assertEquals(Datum.toDate("01.02.1985"),
         getMitgliedMitVorname("Anna").getGeburtsdatum());
-    verify(monitor).log("Hinweis: Zeile 2: geburtsdatum 01.02.85 wird als "
-        + "01.02.1985 übernommen");
+    verify(monitor).log("Hinweis: Zeile 2, Spalte geburtsdatum (D), Wert "
+        + "\"01.02.85\": Das Jahr hat nur zwei Stellen. Übernommen wird "
+        + "01.02.1985.");
   }
 
   // ---- Reihenfolge und lokale Verweise ----
@@ -402,7 +413,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe
         ;;
-        Mustermann;;Vollzahler"""), "Zeile 3: Vorname fehlt");
+        Mustermann;;Vollzahler"""), "Zeile 3, Spalte vorname (B): Die Zelle ist leer");
   }
 
   @Test
@@ -452,7 +463,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         Mustermann;Anna;Angehoeriger;99;"""),
-        "Zeile 2: Vollzahler nicht gefunden: 99");
+        "Zeile 2, Spalte voll_zahlerid (D), Wert \"99\": Der Zahler wurde nicht gefunden");
 
     assertEquals(0, anzahlMitglieder());
   }
@@ -464,7 +475,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Angehoeriger;-2;
         -1;Mustermann;Berta;Vollzahler;"""),
-        "Zeile 2: Vollzahler für Id -2 nicht gefunden.");
+        "Zeile 2, Spalte voll_zahlerid (E), Wert \"-2\": Der Zahler wurde nicht gefunden");
   }
 
   @Test
@@ -473,7 +484,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         Mustermann;Anna;Angehoeriger;abc;"""),
-        "Zeile 2 : Vollzahler Id abc ist keine gültige Integer Zahl.");
+        "Zeile 2, Spalte voll_zahlerid (D), Wert \"abc\": Hier muss eine ganze Zahl stehen");
   }
 
   @Test
@@ -482,7 +493,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         abc;Mustermann;Anna;Angehoeriger;;"""),
-        "Zeile 2: Mitglied ID abc ist keine gültige Integer Zahl.");
+        "Zeile 2, Spalte id (A), Wert \"abc\": Hier muss eine ganze Zahl stehen");
   }
 
   @Test
@@ -491,7 +502,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Angehoeriger;;"""),
-        "Zeile 2: Vollzahler Id ist nicht gesetzt.");
+        "Zeile 2: Für diese Beitragsgruppe wird die ID des Vollzahlers in der Spalte voll_zahlerid gebraucht.");
   }
 
   @Test
@@ -499,9 +510,9 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
   {
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
-        -1;Mustermann;Anna;Angehoeriger;-1;
+        -1;Mustermann;Anna;Vollzahler;;
         -1;Mustermann;Berta;Vollzahler;;"""),
-        "Zeile 2: Mitglied ID -1 wurde bereits bei einem anderen Mitglied verwendet.");
+        "Zeile 3, Spalte id (A), Wert \"-1\": Diese ID steht schon in Zeile 2");
   }
 
   @Test
@@ -532,7 +543,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Angehoeriger;-1;"""),
-        "Zeile 2: Vollzahler für Id -1 nicht gefunden.");
+        "Zeile 2, Spalte voll_zahlerid (E), Wert \"-1\": Der Zahler wurde nicht gefunden");
   }
 
   @Test
@@ -613,12 +624,13 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
   void fehlerNachDemAnlegenEntferntDieGruppeWieder() throws Exception
   {
     eingabe = BigDecimal.TEN;
+    Einstellungen.setEinstellung(Property.GEBURTSDATUMPFLICHT, true);
 
     importFehler(csv("""
-        name;vorname;beitragsgruppe;eintritt
-        Mustermann;Anna;Jugend;01.01.2020
-        Mustermann;Berta;Jugend;gestern"""),
-        "Zeile 3: Ungültiges Datumsformat für eintritt: gestern");
+        name;vorname;beitragsgruppe;geburtsdatum
+        Mustermann;Anna;Jugend;01.01.2010
+        Mustermann;Berta;Jugend;01.01.1850"""),
+        "Zeile 3: Ist das Mitglied wirklich älter als 150 Jahre?");
 
     assertEquals(0, anzahlMitglieder());
     DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
@@ -633,7 +645,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe
         Mustermann;Anna;Jugend
-        Mustermann;Berta; """), "Zeile 3: Beitragsgruppe fehlt");
+        Mustermann;Berta; """), "Zeile 3, Spalte beitragsgruppe (C): Die Zelle ist leer");
 
     assertEquals(0, gruppenDialoge.constructed().size());
   }
@@ -713,7 +725,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;beitragsgruppe
         Mustermann;Vollzahler"""),
-        "Vorname fehlt. Pflichtspalte fehlt in der Datei: vorname");
+        "Zeile 1, Spalte vorname: Diese Spalte fehlt in der Datei");
   }
 
   @Test
@@ -723,8 +735,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe
         Mustermann;Anna;Vollzahler"""),
-        "Mitglied muss ein Eintrittsdatum haben! Pflichtspalte fehlt in "
-            + "der Datei: eintritt");
+        "Zeile 1, Spalte eintritt: Diese Spalte fehlt in der Datei");
   }
 
   @Test
@@ -733,7 +744,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe;zahlungsweg;mandatdatum;iban
         Mustermann;Anna;Vollzahler;1;01.01.2020;"""),
-        "Zeile 2: IBAN fehlt (Pflichtfeld bei Basislastschrift)");
+        "Zeile 2, Spalte iban (F): Die Zelle ist leer");
   }
 
   @Test
@@ -742,7 +753,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe;zahlungsweg
         Mustermann;Anna;Vollzahler;Lastschrift"""),
-        "Zeile 2: zahlungsweg ist keine ganze Zahl: Lastschrift");
+        "Zeile 2, Spalte zahlungsweg (D), Wert \"Lastschrift\": Hier muss "
+            + "eine Nummer stehen");
   }
 
   @Test
@@ -751,7 +763,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         name;vorname;beitragsgruppe;iban
         Mustermann;Anna;Vollzahler;DE02120300000000202052"""),
-        "Zeile 2: Ungültige IBAN. Prüfziffer falsch. DE02120300000000202052");
+        "Zeile 2, Spalte iban (D), Wert \"DE02120300000000202052\": Die "
+            + "IBAN ist ungültig");
   }
 
   // ---- Abweichender Zahler ----
@@ -762,7 +775,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Vollzahler;;99"""),
-        "Zeile 2: Abweichenden Zahler nicht gefunden: 99");
+        "Zeile 2, Spalte abweichende_zahlerid (F), Wert \"99\": Der Zahler wurde nicht gefunden");
   }
 
   @Test
@@ -771,7 +784,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
     importFehler(csv("""
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Vollzahler;;abc"""),
-        "Zeile 2: Abweichender Zahler Id abc ist keine gültige Integer Zahl.");
+        "Zeile 2, Spalte abweichende_zahlerid (F), Wert \"abc\": Hier muss eine ganze Zahl stehen");
   }
 
   @Test
@@ -781,7 +794,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         -1;Mustermann;Anna;Vollzahler;;
         ;Mustermann;Tom;Vollzahler;;-2"""),
-        "Zeile 3: Abweichender Zahler für Id -2 nicht gefunden.");
+        "Zeile 3, Spalte abweichende_zahlerid (F), Wert \"-2\": Der Zahler wurde nicht gefunden");
   }
 
   @Test
@@ -882,7 +895,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         id;name;vorname;beitragsgruppe;voll_zahlerid;abweichende_zahlerid
         ;Mustermann;Anna;Angehoeriger;-2;99
         -2;Mustermann;Max;Vollzahler;;"""),
-        "Zeile 2: Abweichenden Zahler nicht gefunden: 99");
+        "Zeile 2, Spalte abweichende_zahlerid (F), Wert \"99\": Der Zahler wurde nicht gefunden");
   }
 
   // ---- Bestehende Mitglieder überschreiben ----
@@ -909,7 +922,7 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
   {
     importFehler(csv("""
         id;name
-        99;Neu"""), "Zeile 2: Mitglied mit ID 99 nicht vorhanden.");
+        99;Neu"""), "Zeile 2, Spalte id (A), Wert \"99\": Ein Mitglied mit dieser ID gibt es nicht");
   }
 
   @Test
@@ -1107,7 +1120,8 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         %s;Mustermann;""".formatted(anna.getID())));
 
     assertEquals(0, anzahlEigenschaften(anna, eigenschaft));
-    verify(monitor, never()).log(anyString());
+    verify(monitor).log(contains("Spalte eigenschaft_newsletter (C): Die "
+        + "Zelle ist leer, der bisherige Wert \"ja\""));
   }
 
   @Test
@@ -1143,10 +1157,10 @@ class MitgliederImportIntegrationTest extends AbstractH2Test
         Mustermann;Anna;Vollzahler;anna@example.org;a;b"""));
 
     assertEquals(1, anzahlMitglieder());
-    verify(monitor)
-        .log("Unbekannte Spalte, wird nicht importiert: e-mail");
-    verify(monitor)
-        .log("Unbekannte Spalte, wird nicht importiert: zusatzfeld_fehlt");
+    verify(monitor).log(contains("Zeile 1, Spalte e-mail (D): "
+        + "Diese Spalte kennt der Import nicht"));
+    verify(monitor).log(contains("Zeile 1, Spalte zusatzfeld_fehlt (F): "
+        + "Diese Spalte kennt der Import nicht"));
     verify(monitor, times(2)).log(anyString());
   }
 

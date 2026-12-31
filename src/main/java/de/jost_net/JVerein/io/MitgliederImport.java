@@ -4,12 +4,7 @@ import java.io.File;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.rmi.RemoteException;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Date;
@@ -20,8 +15,8 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.mail.internet.AddressException;
 
@@ -29,11 +24,14 @@ import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.Einstellungen.Property;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog;
 import de.jost_net.JVerein.gui.dialogs.BeitragsgruppenAnlegenDialog.NeueGruppe;
+import de.jost_net.JVerein.gui.dialogs.ImportMeldungenDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog;
+import de.jost_net.JVerein.gui.dialogs.ImportTrefferDialog.Auswahl;
 import de.jost_net.JVerein.io.Adressbuch.Adressaufbereitung;
 import de.jost_net.JVerein.keys.ArtBeitragsart;
 import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.Datentyp;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.jost_net.JVerein.keys.Staat;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
@@ -50,6 +48,7 @@ import de.jost_net.JVerein.rmi.Zusatzfelder;
 import de.jost_net.JVerein.server.EigenschaftenNode;
 import de.jost_net.JVerein.util.Datum;
 import de.jost_net.JVerein.util.EmailValidator;
+import de.jost_net.JVerein.util.EncodingErkennung;
 import de.jost_net.JVerein.DBTools.DBTransaction;
 import de.jost_net.OBanToo.SEPA.IBAN;
 import de.jost_net.OBanToo.SEPA.SEPAException;
@@ -67,25 +66,11 @@ public class MitgliederImport implements Importer
   public void doImport(Object context, IOFormat format, File file,
       String encoding, ProgressMonitor monitor) throws Exception
   {
-    ResultSet results;
+    // Für unerwartete Fehler, damit auch sie eine Zeile nennen
+    int anz = 0;
     try
     {
-      Properties props = new java.util.Properties();
-      props.put("separator", ";");
-      props.put("suppressHeaders", "false");
-      props.put("charset", encoding);
-      String path = file.getParent();
-      String fil = file.getName();
-      int pos = fil.lastIndexOf('.');
-      props.put("fileExtension", fil.substring(pos));
-
-      Class.forName("org.relique.jdbc.csv.CsvDriver");
-      Connection conn = DriverManager.getConnection("jdbc:relique:csv:" + path,
-          props);
-      Statement stmt = conn.createStatement(ResultSet.TYPE_SCROLL_SENSITIVE,
-          ResultSet.CONCUR_READ_ONLY);
-      results = stmt
-          .executeQuery("SELECT * FROM \"" + fil.substring(0, pos) + "\"");
+      CsvTabelle results = pruefeDatei(file, encoding, monitor);
 
       try
       {
@@ -95,6 +80,11 @@ public class MitgliederImport implements Importer
         Integer intId = null;
         while (results.next())
         {
+          if (results.istIdErgaenzt())
+          {
+            // Danach wurde schon bei der Prüfung der Datei gefragt
+            continue;
+          }
           id = Spalte.ID.getString(results);
           if (id != null && !id.isBlank())
           {
@@ -109,7 +99,7 @@ public class MitgliederImport implements Importer
             }
             catch (NumberFormatException ex)
             {
-              throw new ApplicationException("Zeile " + (results.getRow() + 1)
+              throw new ApplicationException("Zeile " + results.getRow()
                   + ": Mitglied ID " + id + " ist keine gültige Integer Zahl.");
             }
           }
@@ -190,9 +180,6 @@ public class MitgliederImport implements Importer
         }
       }
 
-      meldeUnbekannteSpalten(results.getMetaData(), zusfeldList,
-          eigenschaftList, sekundaerList, monitor);
-
       DBTransaction.starten();
       for (NeueGruppe neu : neueGruppen)
       {
@@ -200,8 +187,6 @@ public class MitgliederImport implements Importer
         monitor.log("Beitragsgruppe angelegt: "
             + neu.gruppe().getBezeichnung());
       }
-      int anz = 0;
-      int zeilen = results.getFetchSize();
       // Zeilen mit voll_zahlerid werden erst im zweiten Durchlauf
       // verarbeitet, damit der Vollzahler unabhängig von der Reihenfolge in der
       // Datei bereits gespeichert ist.
@@ -209,10 +194,9 @@ public class MitgliederImport implements Importer
       int verarbeitet = 0;
       while (durchlauf.next())
       {
-        // Die Kopfzeile zählt im ResultSet nicht mit, in der CSV-Datei schon
-        anz = results.getRow() + 1;
+        anz = results.getRow();
         verarbeitet++;
-        monitor.setPercentComplete(verarbeitet * 100 / zeilen);
+        monitor.setPercentComplete(verarbeitet * 100 / durchlauf.size());
 
         String id = null;
         String tmpId = null;
@@ -445,7 +429,8 @@ public class MitgliederImport implements Importer
             if (id == null)
             {
               throw new ApplicationException(
-                  "Zeile " + anz + ": Vollzahler Id ist nicht gesetzt. ");
+                  "Zeile " + anz + ": Für diese Beitragsgruppe wird die ID des "
+                      + "Vollzahlers in der Spalte voll_zahlerid gebraucht.");
             }
           }
         }
@@ -1346,7 +1331,7 @@ public class MitgliederImport implements Importer
       for (int zeile : durchlauf.getAbweichendeZeilen())
       {
         anz = zeile;
-        results.absolute(zeile - 1);
+        results.absolute(zeile);
         String abweichenderZahler = Spalte.ABWEICHENDE_ZAHLERID
             .getString(results);
         try
@@ -1393,17 +1378,24 @@ public class MitgliederImport implements Importer
         }
       }
 
-      results.close();
-      stmt.close();
-      conn.close();
       DBTransaction.commit();
       monitor.setPercentComplete(100);
       monitor.setStatusText("Import komplett abgeschlossen.");
+    }
+    catch (ImportPruefungException e)
+    {
+      // Vor dem ersten Speichern, es gibt nichts zurückzunehmen
+      throw e;
     }
     catch (Exception e)
     {
       DBTransaction.rollback();
       Logger.error("Fehler", e);
+      if (!(e instanceof ApplicationException) && anz > 0)
+      {
+        throw new ApplicationException("Import abgebrochen: Unerwarteter "
+            + "Fehler in Zeile " + anz + ": " + e, e);
+      }
       // Nicht nur protokollieren, sonst meldet der Dialog einen Erfolg
       throw new ApplicationException("Import abgebrochen: " + e.getMessage(),
           e);
@@ -1411,179 +1403,114 @@ public class MitgliederImport implements Importer
   }
 
   /**
-   * Sucht vor dem ersten Speichern in allen Zeilen nach Beitragsgruppen, die es
-   * noch nicht gibt, und fragt gesammelt nach den Beiträgen dafür.
-   *
-   * @return die neuen, noch nicht gespeicherten Beitragsgruppen. Leer, wenn
-   *         keine fehlt.
+   * Liest und prüft die Datei, bevor etwas gespeichert wird. Alle Fehler und
+   * Hinweise stehen danach im Protokoll.
    */
-  private List<NeueGruppe> frageFehlendeBeitragsgruppen(ResultSet results)
-      throws Exception
+  private CsvTabelle pruefeDatei(File file, String encoding,
+      ProgressMonitor monitor) throws Exception
   {
-    List<NeueGruppe> neue = new ArrayList<>();
-    ZeilenLeser zeile = new ZeilenLeser(results);
-    if (!zeile.hatSpalte(Spalte.BEITRAGSGRUPPE.getName()))
+    String text = CsvTabelle.lies(file, encoding);
+    String erkanntesEncoding = EncodingErkennung.erkenne(file);
+    CsvTabelle tabelle;
+    try
     {
-      return neue;
+      tabelle = new CsvTabelle(text);
     }
-
-    Map<String, Integer> anzahl = new LinkedHashMap<>();
-    Set<String> angehoerige = new HashSet<>();
-    results.beforeFirst();
-    while (results.next())
+    catch (ApplicationException e)
     {
-      if (zeile.istLeer())
-      {
-        continue;
-      }
-      String mitgliedstyp = zeile.zelle(Spalte.ADRESSTYP.getName());
-      if (mitgliedstyp != null && !mitgliedstyp.equals(Mitgliedstyp.MITGLIED))
-      {
-        continue;
-      }
-      String bezeichnung = zeile.zelle(Spalte.BEITRAGSGRUPPE.getName());
-      if (bezeichnung == null)
-      {
-        throw new ApplicationException(
-            "Zeile " + (results.getRow() + 1) + ": Beitragsgruppe fehlt");
-      }
-      anzahl.merge(bezeichnung, 1, Integer::sum);
-      if (zeile.zelle(Spalte.VOLL_ZAHLERID.getName()) != null)
-      {
-        angehoerige.add(bezeichnung);
-      }
+      ImportMeldung meldung = new ImportMeldung(true, 0, "", "",
+          e.getMessage());
+      monitor.log(meldung.getArt() + ": " + meldung);
+      throw new ImportPruefungException(List.of(meldung));
     }
-    results.beforeFirst();
+    String erkannt = CsvTabelle.lies(file, erkanntesEncoding);
+    MitgliederImportPruefung pruefung = new MitgliederImportPruefung(tabelle);
+    pruefung.pruefeEncoding(text, encoding, erkannt, erkanntesEncoding);
+    List<ImportMeldung> meldungen = pruefung.pruefe();
 
-    for (Map.Entry<String, Integer> eintrag : anzahl.entrySet())
+    List<ImportTreffer> treffer = pruefung.getTreffer();
+    if (!treffer.isEmpty())
     {
-      String bezeichnung = eintrag.getKey();
-      DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
-          .createList(Beitragsgruppe.class);
-      it.addFilter("bezeichnung = ?", bezeichnung);
-      boolean vorhanden = false;
-      boolean sekundaer = false;
-      while (it.hasNext())
+      CsvTabelle mitIds = tabelle.mitIds(treffer.stream()
+          .collect(Collectors.toMap(ImportTreffer::zeile, ImportTreffer::id)));
+      MitgliederImportPruefung pruefungMitIds = new MitgliederImportPruefung(
+          mitIds);
+      pruefungMitIds.pruefeEncoding(text, encoding, erkannt,
+          erkanntesEncoding);
+      List<ImportMeldung> meldungenMitIds = pruefungMitIds.pruefe();
+      // Ist die Datei in jedem Fall fehlerhaft, erübrigt sich die Frage
+      if (!hatFehler(meldungen) || !hatFehler(meldungenMitIds))
       {
-        if (Boolean.TRUE.equals(it.next().getSekundaer()))
+        ImportMeldung ursache = pruefung.getUrsache();
+        if (sollenAktualisiertWerden(treffer, ursache))
         {
-          sekundaer = true;
+          monitor.log("Vorhandene Mitglieder, die aktualisiert werden: "
+              + treffer.size());
+          tabelle = mitIds;
+          meldungen = meldungenMitIds;
         }
         else
         {
-          vorhanden = true;
+          monitor.log("Vorhandene Mitglieder, die doppelt angelegt werden: "
+              + treffer.size());
+          // Das stand schon in der Frage
+          meldungen.remove(ursache);
         }
       }
-      if (vorhanden)
-      {
-        continue;
-      }
-      if (sekundaer)
-      {
-        throw new ApplicationException("Die Beitragsgruppe " + bezeichnung
-            + " ist nur als sekundäre Beitragsgruppe vorhanden");
-      }
-      Beitragsgruppe bg = (Beitragsgruppe) Einstellungen.getDBService()
-          .createObject(Beitragsgruppe.class, null);
-      bg.setBezeichnung(bezeichnung);
-      bg.setSekundaer(false);
-      bg.setBeitragsArt(angehoerige.contains(bezeichnung)
-          ? ArtBeitragsart.FAMILIE_ANGEHOERIGER.getKey()
-          : ArtBeitragsart.NORMAL.getKey());
-      bg.setHasAltersstaffel(false);
-      bg.setArbeitseinsatzStunden(BigDecimal.ZERO);
-      bg.setArbeitseinsatzBetrag(BigDecimal.ZERO);
-      neue.add(new NeueGruppe(bg, eintrag.getValue()));
     }
-    if (neue.isEmpty())
+    for (ImportMeldung meldung : meldungen)
     {
-      return neue;
+      monitor.log(meldung.getArt() + ": " + meldung);
     }
+    if (hatFehler(meldungen))
+    {
+      throw new ImportPruefungException(meldungen);
+    }
+    if (!meldungen.isEmpty() && !trotzdemImportieren(meldungen))
+    {
+      throw new ApplicationException(
+          "Nach den Hinweisen zur Datei wurde nicht weitergemacht");
+    }
+    return tabelle;
+  }
 
-    List<String> namen = new ArrayList<>();
-    for (NeueGruppe neu : neue)
-    {
-      namen.add(neu.gruppe().getBezeichnung());
-    }
-    String meldung = "Beitragsgruppen nicht gefunden: "
-        + String.join(", ", namen);
-    // Vor der Rückfrage prüfen, damit niemand umsonst Beiträge eingibt
-    if (!Schreibrecht.BEITRAGSDATEN.isErlaubt())
-    {
-      throw new ApplicationException(meldung
-          + ". Diese Installation darf keine Beitragsgruppen anlegen. "
-          + "Bitte dort anlegen, wo \"" + Schreibrecht.BEITRAGSDATEN.getText()
-          + "\" geändert werden darf.");
-    }
-    if (!zeile.hatSpalte(Spalte.ID.getName()))
-    {
-      // Ohne ID legt der Import nur neue Mitglieder an
-      Schreibrecht.MITGLIEDER.pruefe();
-    }
-    boolean anlegen;
+  private static boolean hatFehler(List<ImportMeldung> meldungen)
+  {
+    return meldungen.stream().anyMatch(ImportMeldung::fehler);
+  }
+
+  private static boolean sollenAktualisiertWerden(List<ImportTreffer> treffer,
+      ImportMeldung ursache) throws Exception
+  {
+    Auswahl auswahl;
     try
     {
-      anlegen = new BeitragsgruppenAnlegenDialog(neue).open();
+      auswahl = new ImportTrefferDialog(treffer, ursache.text()).open();
     }
     catch (OperationCanceledException e)
     {
-      anlegen = false;
+      // Mit Escape geschlossen
+      auswahl = Auswahl.ABBRECHEN;
     }
-    if (!anlegen)
+    if (auswahl == Auswahl.ABBRECHEN)
     {
-      throw new ApplicationException(meldung);
+      throw new ApplicationException("Es gibt Mitglieder in der Datei schon, "
+          + "aber ohne ihre ID in der Spalte id");
     }
-    return neue;
+    return auswahl == Auswahl.AKTUALISIEREN;
   }
 
-  /** Liest Zellen der aktuellen Zeile, auch wenn die Spalte fehlt. */
-  private static class ZeilenLeser
+  private static boolean trotzdemImportieren(List<ImportMeldung> hinweise)
+      throws Exception
   {
-    private final ResultSet results;
-
-    /** Namen der Spalten der Datei in Kleinschreibung */
-    private final Set<String> spalten = new HashSet<>();
-
-    private ZeilenLeser(ResultSet results) throws SQLException
+    try
     {
-      this.results = results;
-      ResultSetMetaData meta = results.getMetaData();
-      for (int i = 1; i <= meta.getColumnCount(); i++)
-      {
-        spalten.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
-      }
+      return new ImportMeldungenDialog(hinweise).open();
     }
-
-    private boolean hatSpalte(String spalte)
+    catch (OperationCanceledException e)
     {
-      return spalten.contains(spalte);
-    }
-
-    /** Inhalt der Zelle, null wenn die Spalte fehlt oder die Zelle leer ist. */
-    private String zelle(String spalte) throws SQLException
-    {
-      if (!hatSpalte(spalte))
-      {
-        return null;
-      }
-      String wert = results.getString(spalte);
-      return wert == null || wert.isBlank() ? null : wert;
-    }
-
-    /**
-     * Stehen in der aktuellen Zeile nur Trennzeichen? Excel schreibt solche
-     * Zeilen, wenn unter den Daten einmal etwas stand.
-     */
-    private boolean istLeer() throws SQLException
-    {
-      for (String spalte : spalten)
-      {
-        if (zelle(spalte) != null)
-        {
-          return false;
-        }
-      }
-      return true;
+      // Mit Escape geschlossen
+      return false;
     }
   }
 
@@ -1653,7 +1580,7 @@ public class MitgliederImport implements Importer
     }
 
     /** Inhalt der Spalte in der aktuellen Zeile. */
-    String getString(ResultSet results) throws SQLException
+    String getString(CsvTabelle results) throws SQLException
     {
       return results.getString(getName());
     }
@@ -1689,40 +1616,152 @@ public class MitgliederImport implements Importer
   }
 
   /**
-   * Nennt Spalten, deren Inhalt nicht übernommen wird, zum Beispiel wegen eines
-   * Tippfehlers oder weil das Zusatzfeld noch nicht angelegt ist.
+   * Sucht vor dem ersten Speichern in allen Zeilen nach Beitragsgruppen, die es
+   * noch nicht gibt, und fragt gesammelt nach den Beiträgen dafür.
+   *
+   * @return die neuen, noch nicht gespeicherten Beitragsgruppen. Leer, wenn
+   *         keine fehlt.
    */
-  private static void meldeUnbekannteSpalten(ResultSetMetaData meta,
-      List<Felddefinition> zusatzfelder, List<Eigenschaft> eigenschaften,
-      List<Beitragsgruppe> sekundaere, ProgressMonitor monitor)
-      throws SQLException, RemoteException
+  private List<NeueGruppe> frageFehlendeBeitragsgruppen(CsvTabelle results)
+      throws Exception
   {
-    Set<String> bekannt = new HashSet<>();
-    for (Spalte spalte : Spalte.values())
+    List<NeueGruppe> neue = new ArrayList<>();
+    ZeilenLeser zeile = new ZeilenLeser(results);
+    if (!zeile.hatSpalte(Spalte.BEITRAGSGRUPPE.getName()))
     {
-      bekannt.add(spalte.getName());
+      return neue;
     }
-    for (Felddefinition f : zusatzfelder)
+
+    Map<String, List<Integer>> zeilen = new LinkedHashMap<>();
+    Set<String> angehoerige = new HashSet<>();
+    results.beforeFirst();
+    while (results.next())
     {
-      bekannt.add(("zusatzfeld_" + f.getName()).toLowerCase(Locale.ROOT));
-    }
-    for (Eigenschaft e : eigenschaften)
-    {
-      bekannt
-          .add(("eigenschaft_" + e.getBezeichnung()).toLowerCase(Locale.ROOT));
-    }
-    for (Beitragsgruppe bg : sekundaere)
-    {
-      bekannt
-          .add(("sekundaer_" + bg.getBezeichnung()).toLowerCase(Locale.ROOT));
-    }
-    for (int i = 1; i <= meta.getColumnCount(); i++)
-    {
-      String spalte = meta.getColumnLabel(i);
-      if (!bekannt.contains(spalte.toLowerCase(Locale.ROOT)))
+      String mitgliedstyp = zeile.zelle(Spalte.ADRESSTYP.getName());
+      if (mitgliedstyp != null && !mitgliedstyp.equals(Mitgliedstyp.MITGLIED))
       {
-        monitor.log("Unbekannte Spalte, wird nicht importiert: " + spalte);
+        continue;
       }
+      String bezeichnung = zeile.zelle(Spalte.BEITRAGSGRUPPE.getName());
+      if (bezeichnung == null)
+      {
+        throw new ApplicationException(
+            "Zeile " + results.getRow() + ": Beitragsgruppe fehlt");
+      }
+      zeilen.computeIfAbsent(bezeichnung, b -> new ArrayList<>())
+          .add(results.getRow());
+      if (zeile.zelle(Spalte.VOLL_ZAHLERID.getName()) != null)
+      {
+        angehoerige.add(bezeichnung);
+      }
+    }
+    results.beforeFirst();
+
+    for (Map.Entry<String, List<Integer>> eintrag : zeilen.entrySet())
+    {
+      String bezeichnung = eintrag.getKey();
+      DBIterator<Beitragsgruppe> it = Einstellungen.getDBService()
+          .createList(Beitragsgruppe.class);
+      it.addFilter("bezeichnung = ?", bezeichnung);
+      boolean vorhanden = false;
+      boolean sekundaer = false;
+      while (it.hasNext())
+      {
+        if (Boolean.TRUE.equals(it.next().getSekundaer()))
+        {
+          sekundaer = true;
+        }
+        else
+        {
+          vorhanden = true;
+        }
+      }
+      if (vorhanden)
+      {
+        continue;
+      }
+      if (sekundaer)
+      {
+        throw new ApplicationException("Die Beitragsgruppe " + bezeichnung
+            + " ist nur als sekundäre Beitragsgruppe vorhanden, verwendet in "
+            + MitgliederImportPruefung.zeilen(eintrag.getValue()));
+      }
+      Beitragsgruppe bg = (Beitragsgruppe) Einstellungen.getDBService()
+          .createObject(Beitragsgruppe.class, null);
+      bg.setBezeichnung(bezeichnung);
+      bg.setSekundaer(false);
+      bg.setBeitragsArt(angehoerige.contains(bezeichnung)
+          ? ArtBeitragsart.FAMILIE_ANGEHOERIGER.getKey()
+          : ArtBeitragsart.NORMAL.getKey());
+      bg.setHasAltersstaffel(false);
+      bg.setArbeitseinsatzStunden(BigDecimal.ZERO);
+      bg.setArbeitseinsatzBetrag(BigDecimal.ZERO);
+      neue.add(new NeueGruppe(bg, eintrag.getValue().size()));
+    }
+    if (neue.isEmpty())
+    {
+      return neue;
+    }
+
+    List<String> namen = new ArrayList<>();
+    List<String> stellen = new ArrayList<>();
+    for (NeueGruppe neu : neue)
+    {
+      String name = neu.gruppe().getBezeichnung();
+      namen.add(name);
+      stellen.add(name + " in "
+          + MitgliederImportPruefung.zeilen(zeilen.get(name)));
+    }
+    String meldung = "Beitragsgruppen nicht gefunden: "
+        + String.join(", ", namen) + " (" + String.join("; ", stellen) + ")";
+    // Vor der Rückfrage prüfen, damit niemand umsonst Beiträge eingibt
+    if (Schreibschutz.aktuell() != Schreibschutz.ALLES_ERLAUBT)
+    {
+      throw new ApplicationException(meldung + ". Mit dem Schreibschutz \""
+          + Schreibschutz.aktuell() + "\" legt der Import keine "
+          + "Beitragsgruppen an. Bitte auf einem Rechner ohne Schreibschutz "
+          + "anlegen.");
+    }
+    boolean anlegen;
+    try
+    {
+      anlegen = new BeitragsgruppenAnlegenDialog(neue).open();
+    }
+    catch (OperationCanceledException e)
+    {
+      anlegen = false;
+    }
+    if (!anlegen)
+    {
+      throw new ApplicationException(meldung);
+    }
+    return neue;
+  }
+
+  /** Liest Zellen der aktuellen Zeile, auch wenn die Spalte fehlt. */
+  private static class ZeilenLeser
+  {
+    private final CsvTabelle results;
+
+    private ZeilenLeser(CsvTabelle results)
+    {
+      this.results = results;
+    }
+
+    private boolean hatSpalte(String spalte)
+    {
+      return results.hat(spalte);
+    }
+
+    /** Inhalt der Zelle, null wenn die Spalte fehlt oder die Zelle leer ist. */
+    private String zelle(String spalte) throws SQLException
+    {
+      if (!hatSpalte(spalte))
+      {
+        return null;
+      }
+      String wert = results.getString(spalte);
+      return wert.isEmpty() ? null : wert;
     }
   }
 
@@ -1740,7 +1779,7 @@ public class MitgliederImport implements Importer
    */
   static class ZeilenDurchlauf
   {
-    private final ResultSet results;
+    private final CsvTabelle results;
 
     private final ZeilenLeser leser;
 
@@ -1764,7 +1803,7 @@ public class MitgliederImport implements Importer
 
     private int position = 0;
 
-    ZeilenDurchlauf(ResultSet results)
+    ZeilenDurchlauf(CsvTabelle results)
         throws SQLException, ApplicationException, RemoteException
     {
       this.results = results;
@@ -1779,7 +1818,7 @@ public class MitgliederImport implements Importer
       {
         return false;
       }
-      return results.absolute(reihenfolge.get(position++) - 1);
+      return results.absolute(reihenfolge.get(position++));
     }
 
     int size()
@@ -1840,12 +1879,8 @@ public class MitgliederImport implements Importer
       results.beforeFirst();
       while (results.next())
       {
-        int zeile = results.getRow() + 1;
+        int zeile = results.getRow();
         String zahlerId = zelle(Spalte.VOLL_ZAHLERID.getName());
-        if (leser.istLeer())
-        {
-          continue;
-        }
         if (zahlerId == null)
         {
           ohneVollzahler.add(zeile);
@@ -1926,7 +1961,7 @@ public class MitgliederImport implements Importer
      */
     String getVollzahlerId() throws SQLException, ApplicationException
     {
-      int zeile = results.getRow() + 1;
+      int zeile = results.getRow();
       String zahlerId = zelle(Spalte.VOLL_ZAHLERID.getName());
       if (zahlerId == null)
       {
@@ -1961,7 +1996,7 @@ public class MitgliederImport implements Importer
    * Ergänzt ein zweistelliges Jahr passend zur Spalte, zum Beispiel liegt ein
    * Geburtsdatum nie in der Zukunft.
    */
-  private static String ergaenzeJahr(String wert, String spalte)
+  static String ergaenzeJahr(String wert, String spalte)
   {
     if (spalte.equals(Spalte.GEBURTSDATUM.getName())
         || spalte.equals(Spalte.MANDATDATUM.getName())

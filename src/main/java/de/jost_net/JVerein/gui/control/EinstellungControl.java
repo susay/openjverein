@@ -54,7 +54,7 @@ import de.jost_net.JVerein.keys.Beitragsmodel;
 import de.jost_net.JVerein.keys.BuchungsartAnzeige;
 import de.jost_net.JVerein.keys.BuchungsartSort;
 import de.jost_net.JVerein.keys.FormularArt;
-import de.jost_net.JVerein.keys.Schreibrecht;
+import de.jost_net.JVerein.keys.Schreibschutz;
 import de.jost_net.JVerein.keys.SepaMandatIdSource;
 import de.jost_net.JVerein.keys.Staat;
 import de.jost_net.JVerein.keys.Zahlungsrhythmus;
@@ -3010,7 +3010,7 @@ public class EinstellungControl extends AbstractControl
   {
     try
     {
-      Schreibrecht.EINSTELLUNGEN.pruefe();
+      Schreibschutz.pruefe();
       String successText = "";
 
       // ggf. Steuer in buchungen übernehmen
