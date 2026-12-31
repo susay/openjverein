@@ -203,7 +203,13 @@ class SchreibschutzTest extends AbstractH2Test
       Object o = c.getConstructor().newInstance();
       java.lang.reflect.Method g = null;
       for (Class<?> x = c; g == null; x = x.getSuperclass())
-        try { g = x.getDeclaredMethod("getTableName"); } catch (NoSuchMethodException e) { }
+        try
+        {
+          g = x.getDeclaredMethod("getTableName");
+        }
+        catch (NoSuchMethodException e)
+        {
+        }
       g.setAccessible(true);
       String t = (String) g.invoke(o);
       if (!AbstractSchreibschutzDBObject.isZugeordnet(t)) fehlt.append(t).append(" nicht zugeordnet; ");
